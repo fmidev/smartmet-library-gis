@@ -12,37 +12,6 @@
 
 namespace Fmi
 {
-namespace
-{
-// ----------------------------------------------------------------------
-/*!
- * \brief Calculate a line intersection point
- *
- * Note:
- *   - Calling this with x1,y1 and x2,y2 swapped cuts the other end of the line
- *   - Calling this with x and y swapped cuts in Y-direction instead
- *   - Calling with 1<->2 and x<->y swapped works too
- */
-// ----------------------------------------------------------------------
-
-void clip_one_edge(double &x1, double &y1, double x2, double y2, double limit)
-{
-  try
-  {
-    if (x1 != x2)
-    {
-      y1 = EdgeIntersection::crossing(x1, y1, x2, y2, limit);
-      x1 = limit;
-    }
-  }
-  catch (...)
-  {
-    throw Fmi::Exception::Trace(BCP, "Operation failed!");
-  }
-}
-
-}  // namespace
-
 // The state of clipping or cutting a linestring
 struct Shape_rect::LineState
 {
@@ -1300,31 +1269,7 @@ LineIterator Shape_rect::search_ccw(OGRLinearRing *ring,
 
 void Shape_rect::clip_to_edges(double &x1, double &y1, double x2, double y2) const
 {
-  try
-  {
-    // If the point clipped to the x-limit is still outside in y-direction, the y-limit is
-    // clipped using the original start point to avoid accumulating rounding errors.
-
-    const double ox = x1;
-    const double oy = y1;
-
-    if (x1 < itsXMin)
-      clip_one_edge(x1, y1, x2, y2, itsXMin);
-    else if (x1 > itsXMax)
-      clip_one_edge(x1, y1, x2, y2, itsXMax);
-
-    if (y1 < itsYMin || y1 > itsYMax)
-    {
-      const double limit = (y1 < itsYMin ? itsYMin : itsYMax);
-      x1 = ox;
-      y1 = oy;
-      clip_one_edge(y1, x1, y2, x2, limit);
-    }
-  }
-  catch (...)
-  {
-    throw Fmi::Exception::Trace(BCP, "Operation failed!");
-  }
+  EdgeIntersection::clip_to_edges(x1, y1, x2, y2, itsXMin, itsYMin, itsXMax, itsYMax);
 }
 
 bool Shape_rect::onEdge(int pos)

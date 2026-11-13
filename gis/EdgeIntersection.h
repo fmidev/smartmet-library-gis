@@ -88,5 +88,74 @@ inline double crossing(double x1, double y1, double x2, double y2, double limit)
   return r.hi + r.lo;
 }
 
+// ----------------------------------------------------------------------
+/*!
+ * \brief Test whether a segment crosses x=xlimit after y=ylimit
+ *
+ * The crossing parameters are compared using double-double arithmetic. Requires x1 != x2
+ * and y1 != y2.
+ */
+// ----------------------------------------------------------------------
+
+inline bool crosses_x_last(double x1, double y1, double x2, double y2, double xlimit, double ylimit)
+{
+  const DoubleDouble tx = div(two_sum(xlimit, -x1), two_sum(x2, -x1));
+  const DoubleDouble ty = div(two_sum(ylimit, -y1), two_sum(y2, -y1));
+  return tx.hi > ty.hi || (tx.hi == ty.hi && tx.lo >= ty.lo);
+}
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief Clip the start point of a segment to the box edges
+ *
+ * Nothing is clipped unless the point is truly outside the box. If the start point is in a
+ * corner region, the segment enters the box through the edge it crosses last. The rounded
+ * crossing with the other edge may fall exactly on the corner, which for a segment nearly
+ * parallel to an edge may be far from the true entry point.
+ *
+ * If the point clipped to the x-limit is still outside in y-direction, the y-limit is clipped
+ * using the original start point to avoid accumulating rounding errors.
+ */
+// ----------------------------------------------------------------------
+
+inline void clip_to_edges(double& x1,
+                          double& y1,
+                          double x2,
+                          double y2,
+                          double xmin,
+                          double ymin,
+                          double xmax,
+                          double ymax)
+{
+  const double ox = x1;
+  const double oy = y1;
+
+  const bool outside_x = (x1 < xmin || x1 > xmax);
+  const bool outside_y = (y1 < ymin || y1 > ymax);
+  const double xlimit = (x1 < xmin ? xmin : xmax);
+
+  bool clip_x = outside_x;
+  if (outside_x && outside_y && x1 != x2 && y1 != y2)
+    clip_x = crosses_x_last(x1, y1, x2, y2, xlimit, (y1 < ymin ? ymin : ymax));
+
+  if (clip_x && x1 != x2)
+  {
+    y1 = crossing(x1, y1, x2, y2, xlimit);
+    x1 = xlimit;
+  }
+
+  if (y1 < ymin || y1 > ymax)
+  {
+    const double limit = (y1 < ymin ? ymin : ymax);
+    x1 = ox;
+    y1 = oy;
+    if (y1 != y2)
+    {
+      x1 = crossing(y1, x1, y2, x2, limit);
+      y1 = limit;
+    }
+  }
+}
+
 }  // namespace EdgeIntersection
 }  // namespace Fmi

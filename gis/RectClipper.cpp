@@ -727,6 +727,7 @@ void connectLines(std::list<OGRLinearRing *> &theRings,
  * A line which leaves the box and returns to the same point, because the intersection
  * points of a sliver just outside the box coincide, is a closed line with less than four
  * distinct points. It has no area, and keeping it would prevent the box from being added.
+ * Only polygons discard such parts, lines keep them since they have a length.
  */
 // ----------------------------------------------------------------------
 
@@ -744,6 +745,21 @@ bool degenerate(const OGRLineString &line)
     if (line.getX(i) != line.getX(i - 1) || line.getY(i) != line.getY(i - 1))
       ++count;
   return count < 4;
+}
+
+// Remove the degenerate lines of a polygon being built
+void remove_degenerate(std::list<OGRLineString*>& lines)
+{
+  for (auto it = lines.begin(); it != lines.end();)
+  {
+    if (degenerate(**it))
+    {
+      delete *it;
+      it = lines.erase(it);
+    }
+    else
+      ++it;
+  }
 }
 
 }  // namespace
@@ -905,7 +921,7 @@ void Fmi::RectClipper::addExterior(OGRLineString *theLine)
   try
   {
     // We may have just touched the exterior at a single point
-    if (degenerate(*theLine))
+    if (theLine->getNumPoints() < 2)
       delete theLine;
     else
       itsExteriorLines.push_back(theLine);
@@ -947,11 +963,7 @@ void Fmi::RectClipper::addInterior(OGRLineString *theLine)
 {
   try
   {
-    // We may have just touched a hole at a single point
-    if (degenerate(*theLine))
-      delete theLine;
-    else
-      itsInteriorLines.push_back(theLine);
+    itsInteriorLines.push_back(theLine);
   }
   catch (...)
   {
@@ -979,6 +991,10 @@ void Fmi::RectClipper::reconnectWithBox(double theMaximumSegmentLength)
 {
   try
   {
+    // Collapsed slivers have no area
+    remove_degenerate(itsExteriorLines);
+    remove_degenerate(itsInteriorLines);
+
     // Make exterior box if necessary
 
     if (itsKeepInsideFlag && itsAddBoxFlag && itsExteriorLines.empty())

@@ -46,7 +46,8 @@ The returned pointer is owned by the caller and must be deleted.
 The points where segments cross the box edges are calculated with double-double precision
 (`EdgeIntersection.h`) from the original segment end points, so they are practically correctly
 rounded. Rounding is monotonic, so the crossings of different segments can coincide but never
-swap their order along an edge. A swapped exit and entry point would otherwise cause a sliver
+swap their order along an edge. A segment starting in a corner region enters the box through the
+edge it crosses last; the crossing parameters are compared with double-double precision too. A swapped exit and entry point would otherwise cause a sliver
 just outside the box to be reconnected around the entire box.
 
 Coinciding crossings mean that a ring touches the box at a single point. When clipping, a

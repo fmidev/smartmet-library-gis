@@ -6,8 +6,11 @@
 #include "SpatialReference.h"
 #include <geos/geom/CoordinateSequence.h>
 #include <geos/geom/GeometryFactory.h>
+#include <geos/geom/LineString.h>
 #include <geos/geom/LinearRing.h>
 #include <geos/geom/Polygon.h>
+#include <geos/geom/util/PolygonExtracter.h>
+#include <geos/io/WKBReader.h>
 #include <geos/operation/overlayng/OverlayNG.h>
 #include <geos/util/TopologyException.h>
 #include <macgyver/StaticCleanup.h>
@@ -21,6 +24,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -971,67 +975,129 @@ void polyclip_robustness()
 
 // ----------------------------------------------------------------------
 
-// Randomized test with slivers which leave the box through an edge and return through the same
-// edge with nearly coincident intersection points, using one to four outside vertices, as
-// shells and as holes, on all four edges and in both orientations. The area of the result is
-// compared with the floating precision GEOS OverlayNG result. Rounding errors used to swap the
-// exit and entry points so that the polygon was wrapped around the entire box. The same test
-// exists in GEOS for RectangleIntersection, which originates from this code.
+// Randomized tests with slivers which leave the box and return with nearly coincident
+// intersection points, through an edge or a corner, with one to four outside vertices, as shells
+// and as holes, in several boxes and in both orientations. Rounding errors used to swap the exit
+// and entry points so that the polygon was wrapped around the entire box. The same tests exist
+// in GEOS for RectangleIntersection, which originates from this code.
 
 namespace RandomSlivers
 {
-using Points = std::vector<std::pair<double, double>>;
+using Point = std::pair<double, double>;
+using Points = std::vector<Point>;
 
 // std::mt19937_64 produces the same sequence on all platforms, unlike the standard distributions
 struct Generator
 {
   std::mt19937_64 rng{20261113};
+
   double uniform(double lo, double hi)
   {
     return lo + (hi - lo) * static_cast<double>(rng() >> 11) * 0x1.0p-53;
   }
   std::size_t pick(std::size_t n) { return static_cast<std::size_t>(rng() % n); }
-};
 
-Points make_sliver(Generator& gen)
-{
-  const double steps[] = {1e-15, 1e-12, 1e-9, 1e-6, 1e-3, 1};
-  const double offsets[] = {0, 1, -1, 2, -2, 5, -5, 1e3, -1e3};
+  // A positive distance from 1e-14 to about 3 in units of a tenth of the box size
+  double distance(double unit) { return unit * std::pow(10.0, uniform(-14, 0.5)); }
 
-  // Exit from A through the top edge to outside vertices V1..Vk which are all above the edge
-  Points pts;
-  const double ax = gen.uniform(1, 9);
-  const double ay = 10 - std::pow(10.0, gen.uniform(-14, 0.5));
-  pts.emplace_back(ax, ay);
-
-  const std::size_t k = 1 + gen.pick(4);
-  double vx = ax + gen.uniform(-3, 3);
-  double vy = 10 + std::pow(10.0, gen.uniform(-14, 0.5));
-  pts.emplace_back(vx, vy);
-  for (std::size_t j = 1; j < k; j++)
+  // The distances may be below the precision of the coordinates, the points are kept at
+  // least an ulp inside or outside
+  double inside(double limit, double unit)
   {
-    const double t = steps[gen.pick(6)];
-    vx += gen.uniform(-1, 1) * t;
-    vy = std::max(10 + 1e-15, vy + gen.uniform(-1, 1) * t);
-    pts.emplace_back(vx, vy);
+    return std::min(limit - distance(unit), std::nextafter(limit, -1e300));
+  }
+  double outside(double limit, double unit)
+  {
+    return std::max(limit + distance(unit), std::nextafter(limit, 1e300));
   }
 
-  // Return from Vk to B through the top edge at nearly the point where the polygon left the box
-  const double px = ax + (pts[1].first - ax) * (10 - ay) / (pts[1].second - ay);
-  const double qx = px + offsets[gen.pick(9)] * std::fabs(px) * 2.2e-16;
-  const double by = 10 - std::pow(10.0, gen.uniform(-14, 0.5));
-  const double bx = vx + (qx - vx) * (vy - by) / (vy - 10);
-  pts.emplace_back(bx, by);
-  pts.emplace_back(gen.uniform(2, 8), gen.uniform(0.5, 3));
+  // A polygon ring which exits the box at A and returns at B with nearly coincident
+  // intersection points. With corner=false the excursion is beyond the top edge, otherwise in
+  // the top right corner region. The result is rotated to a random edge or corner.
+  Points sliver(const Fmi::Box& box, bool corner)
+  {
+    const double steps[] = {1e-15, 1e-12, 1e-9, 1e-6, 1e-3, 1};
+    const double offsets[] = {0, 1, -1, 2, -2, 5, -5, 1e3, -1e3};
+    const double unit = (box.xmax() - box.xmin()) / 10;
+    Points pts;
 
-  // Rotate to a random edge around the center of the box
-  const std::size_t r = gen.pick(4);
-  for (auto& p : pts)
-    for (std::size_t i = 0; i < r; i++)
-      p = {10 - p.second, p.first};
+    // Inside point A and the first outside point V
+    Point a;
+    Point v;
+    if (corner)
+    {
+      a = {inside(box.xmax(), unit), inside(box.ymax(), unit)};
+      v = {outside(box.xmax(), unit), outside(box.ymax(), unit)};
+    }
+    else
+    {
+      a = {box.xmin() + unit * uniform(1, 9), inside(box.ymax(), unit)};
+      v = {a.first + unit * uniform(-3, 3), outside(box.ymax(), unit)};
+    }
+    pts.push_back(a);
+    pts.push_back(v);
 
-  pts.push_back(pts.front());
-  return pts;
+    // More outside vertices staying beyond the top edge or in the corner region
+    const std::size_t k = pick(4);
+    for (std::size_t j = 0; j < k; j++)
+    {
+      const double t = steps[pick(6)] * unit;
+      Point c = pts.back();
+      c.first += uniform(-1, 1) * t;
+      c.second = std::max(std::nextafter(box.ymax(), 1e300), c.second + uniform(-1, 1) * t);
+      if (corner)
+        c.first = std::max(std::nextafter(box.xmax(), 1e300), c.first);
+      pts.push_back(c);
+    }
+    const Point last = pts.back();
+
+    // The point P where V-A crosses the boundary, and a target Q a few ulps from it
+    const double ty = (box.ymax() - v.second) / (a.second - v.second);
+    const double tx = (corner ? (box.xmax() - v.first) / (a.first - v.first) : 0);
+    const double t = std::max(tx, ty);
+    Point q{v.first + t * (a.first - v.first), v.second + t * (a.second - v.second)};
+    const double offset = offsets[pick(9)] * 2.2e-16;
+    if (ty >= tx)
+    {
+      q.second = box.ymax();
+      q.first += offset * std::fabs(q.first);
+    }
+    else
+    {
+      q.first = box.xmax();
+      q.second += offset * std::fabs(q.second);
+    }
+
+    // Continue from the last outside point through Q to an inside point B
+    const double mu = std::pow(10.0, uniform(-12, 0));
+    pts.emplace_back(q.first + (q.first - last.first) * mu,
+                     q.second + (q.second - last.second) * mu);
+    pts.emplace_back(box.xmin() + unit * uniform(1, 8), box.ymin() + unit * uniform(0.5, 3));
+
+    // Rotate to a random edge around the center of the box
+    const double cx = (box.xmin() + box.xmax()) / 2;
+    const double cy = (box.ymin() + box.ymax()) / 2;
+    const std::size_t rot = pick(4);
+    for (auto& c : pts)
+      for (std::size_t i = 0; i < rot; i++)
+        c = {cx - (c.second - cy), cy + (c.first - cx)};
+
+    pts.push_back(pts.front());
+    return pts;
+  }
+};
+
+// The test boxes: the unit test box, web mercator tiles at zoom levels 10 and 0, a degree tile
+// and a tiny box
+std::vector<Fmi::Box> boxes()
+{
+  const double world = 20037508.342789244;
+  return {Fmi::Box(0, 0, 10, 10, 10, 10),
+          Fmi::Box(
+              2504688.542848654, 8766409.899970295, 2543824.3013306563, 8805545.65845231, 256, 256),
+          Fmi::Box(-world, -world, world, world, 256, 256),
+          Fmi::Box(24.5, 60.25, 24.75, 60.5, 256, 256),
+          Fmi::Box(1e-3, 2e-3, 1.1e-3, 2.1e-3, 256, 256)};
 }
 
 OGRLinearRing* make_ogr_ring(const Points& pts, bool reversed)
@@ -1044,13 +1110,12 @@ OGRLinearRing* make_ogr_ring(const Points& pts, bool reversed)
   return ring;
 }
 
-std::unique_ptr<geos::geom::LinearRing> make_geos_ring(const geos::geom::GeometryFactory& factory,
-                                                       const Points& pts)
+std::unique_ptr<geos::geom::CoordinateSequence> make_sequence(const Points& pts)
 {
   auto seq = std::make_unique<geos::geom::CoordinateSequence>();
   for (const auto& p : pts)
     seq->add(geos::geom::CoordinateXY(p.first, p.second));
-  return factory.createLinearRing(std::move(seq));
+  return seq;
 }
 
 double area(const OGRGeometry& geom)
@@ -1062,100 +1127,336 @@ double area(const OGRGeometry& geom)
   return 0;
 }
 
-void run(bool keep_inside)
+// Line clipping returns polygons for parts reconnected into closed rings
+double length(const OGRGeometry& geom)
+{
+  if (const auto* line = dynamic_cast<const OGRLineString*>(&geom))
+    return line->get_Length();
+  if (const auto* poly = dynamic_cast<const OGRPolygon*>(&geom))
+  {
+    double sum = 0;
+    for (const auto* ring : *poly)
+      sum += ring->get_Length();
+    return sum;
+  }
+  if (const auto* coll = dynamic_cast<const OGRGeometryCollection*>(&geom))
+  {
+    double sum = 0;
+    for (const auto* part : *coll)
+      sum += length(*part);
+    return sum;
+  }
+  return 0;
+}
+
+std::unique_ptr<geos::geom::Geometry> to_geos(const OGRGeometry& geom)
+{
+  std::vector<unsigned char> wkb(geom.WkbSize());
+  geom.exportToWkb(wkbNDR, wkb.data(), wkbVariantIso);
+  std::istringstream in(std::string(wkb.begin(), wkb.end()));
+  geos::io::WKBReader reader;
+  return reader.read(in);
+}
+
+// The polygonal part of a GEOS result, OverlayNG may also produce lines where rings touch the
+// box
+std::unique_ptr<geos::geom::Geometry> polygonal(const geos::geom::GeometryFactory& factory,
+                                                const geos::geom::Geometry& geom)
+{
+  std::vector<const geos::geom::Polygon*> polygons;
+  geos::geom::util::PolygonExtracter::getPolygons(geom, polygons);
+  std::vector<std::unique_ptr<geos::geom::Geometry>> parts;
+  for (const auto* poly : polygons)
+    parts.push_back(poly->clone());
+  return factory.buildGeometry(std::move(parts));
+}
+
+// The lengths of the parts of a segment inside the box and along the box boundary
+std::pair<double, double> segment_parts(const geos::geom::GeometryFactory& factory,
+                                        const geos::geom::Geometry& geosbox,
+                                        const Fmi::Box& box,
+                                        const Point& p1,
+                                        const Point& p2)
+{
+  using geos::operation::overlayng::OverlayNG;
+  auto segment = factory.createLineString(make_sequence({p1, p2}));
+  auto part = OverlayNG::overlay(segment.get(), &geosbox, OverlayNG::INTERSECTION);
+  if (part->isEmpty() || part->getDimension() != 1)
+    return {0, 0};
+  auto coords = part->getCoordinates();
+  const auto& s = coords->getAt<geos::geom::CoordinateXY>(0);
+  const auto& e = coords->getAt<geos::geom::CoordinateXY>(coords->size() - 1);
+  if ((s.x == e.x && (s.x == box.xmin() || s.x == box.xmax())) ||
+      (s.y == e.y && (s.y == box.ymin() || s.y == box.ymax())))
+    return {0, part->getLength()};
+  return {part->getLength(), 0};
+}
+
+// Polygons: the area of the result must equal the area of the floating precision GEOS OverlayNG
+// result, and their symmetric difference must have no area. Geometry::intersection is not used
+// since its snapping fallback would collapse the slivers.
+void polygons(bool keep_inside)
 {
   using geos::operation::overlayng::OverlayNG;
 
-  Fmi::Box box(0, 0, 10, 10, 10, 10);  // 0,0-->10,10 with irrelevant transformation sizes
-  const Points shell = {{-1e6, -1e6}, {1e6, -1e6}, {1e6, 1e6}, {-1e6, 1e6}, {-1e6, -1e6}};
-  const Points boxpts = {{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}};
-
   auto factory = geos::geom::GeometryFactory::create();
-  auto geosbox = factory->createPolygon(make_geos_ring(*factory, boxpts));
-
   Generator gen;
-  int tested = 0;
-  int errors = 0;
 
-  for (int n = 0; n < 20000; n++)
+  for (const auto& box : boxes())
   {
-    const auto sliver = make_sliver(gen);
-    const bool hole = (n % 2 == 1);
+    const double unit = (box.xmax() - box.xmin()) / 10;
+    const double cx = (box.xmin() + box.xmax()) / 2;
+    const double cy = (box.ymin() + box.ymax()) / 2;
+    const double big = 1e5 * unit;
+    const Points shell = {{cx - big, cy - big},
+                          {cx + big, cy - big},
+                          {cx + big, cy + big},
+                          {cx - big, cy + big},
+                          {cx - big, cy - big}};
+    const Points boxpts = {{box.xmin(), box.ymin()},
+                           {box.xmax(), box.ymin()},
+                           {box.xmax(), box.ymax()},
+                           {box.xmin(), box.ymax()},
+                           {box.xmin(), box.ymin()}};
+    auto geosbox = factory->createPolygon(factory->createLinearRing(make_sequence(boxpts)));
+    int tested = 0;
+    int errors = 0;
 
-    std::unique_ptr<geos::geom::Polygon> geospoly;
-    if (hole)
+    for (int n = 0; n < 2000; n++)
     {
-      std::vector<std::unique_ptr<geos::geom::LinearRing>> holes;
-      holes.push_back(make_geos_ring(*factory, sliver));
-      geospoly = factory->createPolygon(make_geos_ring(*factory, shell), std::move(holes));
-    }
-    else
-      geospoly = factory->createPolygon(make_geos_ring(*factory, sliver));
+      const auto sliver = gen.sliver(box, n % 4 >= 2);
+      const bool hole = (n % 2 == 1);
 
-    // The construction may produce a self-intersecting polygon
-    if (!geospoly->isValid())
-      continue;
-
-    // Floating precision overlay without the snapping fallback of Geometry::intersection,
-    // whose tolerance would collapse the slivers
-    double expected = 0;
-    try
-    {
-      expected =
-          OverlayNG::overlay(geospoly.get(),
-                             geosbox.get(),
-                             keep_inside ? OverlayNG::INTERSECTION : OverlayNG::DIFFERENCE)
-              ->getArea();
-    }
-    catch (const geos::util::TopologyException&)
-    {
-      continue;
-    }
-
-    const double tolerance = 1e-7 + 1e-14 * geospoly->getArea();
-
-    for (int reversed = 0; reversed < 2; reversed++)
-    {
-      OGRPolygon input;
+      std::unique_ptr<geos::geom::Polygon> geospoly;
       if (hole)
       {
-        input.addRingDirectly(make_ogr_ring(shell, reversed));
-        input.addRingDirectly(make_ogr_ring(sliver, reversed));
+        std::vector<std::unique_ptr<geos::geom::LinearRing>> holes;
+        holes.push_back(factory->createLinearRing(make_sequence(sliver)));
+        geospoly = factory->createPolygon(factory->createLinearRing(make_sequence(shell)),
+                                          std::move(holes));
       }
       else
-        input.addRingDirectly(make_ogr_ring(sliver, reversed));
-      Fmi::OGR::normalizeWindingOrder(&input);
+        geospoly = factory->createPolygon(factory->createLinearRing(make_sequence(sliver)));
 
-      ++tested;
-      std::unique_ptr<OGRGeometry> output(keep_inside ? Fmi::OGR::polyclip(input, box)
-                                                      : Fmi::OGR::polycut(input, box));
-      if (std::abs(area(*output) - expected) > tolerance && ++errors <= 5)
+      // The construction may produce a self-intersecting polygon
+      if (!geospoly->isValid())
+        continue;
+
+      std::unique_ptr<geos::geom::Geometry> exact;
+      try
       {
-        std::cerr << "\n\tinput   :\t" << Fmi::OGR::exportToWkt(input, 17)
-                  << "\n\texpected area:\t" << expected << "\n\tresult area  :\t"
-                  << area(*output) << "\n\tresult  :\t" << Fmi::OGR::exportToWkt(*output, 17)
-                  << "\n";
+        exact = polygonal(
+            *factory,
+            *OverlayNG::overlay(geospoly.get(),
+                                geosbox.get(),
+                                keep_inside ? OverlayNG::INTERSECTION : OverlayNG::DIFFERENCE));
+      }
+      catch (const geos::util::TopologyException&)
+      {
+        continue;
+      }
+
+      const double tolerance = 1e-9 * (box.xmax() - box.xmin()) * (box.ymax() - box.ymin()) +
+                               1e-14 * geospoly->getArea();
+
+      for (int reversed = 0; reversed < 2; reversed++)
+      {
+        OGRPolygon input;
+        if (hole)
+          input.addRingDirectly(make_ogr_ring(shell, reversed));
+        input.addRingDirectly(make_ogr_ring(sliver, reversed));
+        Fmi::OGR::normalizeWindingOrder(&input);
+
+        ++tested;
+        std::unique_ptr<OGRGeometry> output(keep_inside ? Fmi::OGR::polyclip(input, box)
+                                                        : Fmi::OGR::polycut(input, box));
+        std::string problem;
+        if (std::abs(area(*output) - exact->getArea()) > tolerance)
+          problem = "area";
+        else
+        {
+          try
+          {
+            auto diff =
+                OverlayNG::overlay(to_geos(*output).get(), exact.get(), OverlayNG::SYMDIFFERENCE);
+            if (diff->getArea() > tolerance)
+              problem = "symmetric difference";
+          }
+          catch (const geos::util::TopologyException&)
+          {
+            // Results touching the box at a single point may be self-touching rings which
+            // OverlayNG cannot always process
+          }
+        }
+
+        if (!problem.empty() && ++errors <= 5)
+        {
+          std::cerr << "\n\tproblem :\t" << problem << "\n\tinput   :\t"
+                    << Fmi::OGR::exportToWkt(input, 17) << "\n\texpected area:\t"
+                    << exact->getArea() << "\n\tresult area  :\t" << area(*output)
+                    << "\n\tresult  :\t" << Fmi::OGR::exportToWkt(*output, 17) << "\n";
+        }
       }
     }
-  }
 
-  if (tested < 4000)
-    TEST_FAILED("Only " + std::to_string(tested) + " valid random polygons");
-  if (errors > 0)
-    TEST_FAILED("Test failed with " + std::to_string(errors) + " errors out of " +
-                std::to_string(tested));
+    if (tested < 500)
+      TEST_FAILED("Only " + std::to_string(tested) + " valid random polygons");
+    if (errors > 0)
+      TEST_FAILED("Test failed with " + std::to_string(errors) + " errors out of " +
+                  std::to_string(tested));
+  }
+}
+
+// Lines and polygon boundaries: the length of the result must equal the sum of the lengths of
+// the parts of the individual segments inside the box (clipping) or outside it (cutting),
+// excluding parts travelling along the box boundary. The segments are processed separately,
+// since OverlayNG would dissolve the nearly overlapping segments of the slivers.
+void lines(bool keep_inside)
+{
+  auto factory = geos::geom::GeometryFactory::create();
+  Generator gen;
+
+  for (const auto& box : boxes())
+  {
+    const Points boxpts = {{box.xmin(), box.ymin()},
+                           {box.xmax(), box.ymin()},
+                           {box.xmax(), box.ymax()},
+                           {box.xmin(), box.ymax()},
+                           {box.xmin(), box.ymin()}};
+    auto geosbox = factory->createPolygon(factory->createLinearRing(make_sequence(boxpts)));
+    const double tolerance = 1e-9 * (box.xmax() - box.xmin());
+    int tested = 0;
+    int errors = 0;
+
+    for (int n = 0; n < 1000; n++)
+    {
+      const auto sliver = gen.sliver(box, n % 2 == 1);
+
+      double inside = 0;
+      double total = 0;
+      double boundary = 0;
+      try
+      {
+        for (std::size_t i = 1; i < sliver.size(); i++)
+        {
+          const auto parts = segment_parts(*factory, *geosbox, box, sliver[i - 1], sliver[i]);
+          inside += parts.first;
+          boundary += parts.second;
+          total += std::hypot(sliver[i].first - sliver[i - 1].first,
+                              sliver[i].second - sliver[i - 1].second);
+        }
+      }
+      catch (const geos::util::TopologyException&)
+      {
+        continue;
+      }
+      const double expected = (keep_inside ? inside : total - inside - boundary);
+
+      for (int reversed = 0; reversed < 2; reversed++)
+      {
+        OGRLineString line;
+        for (const auto& p : sliver)
+          line.addPoint(p.first, p.second);
+        if (reversed)
+          line.reversePoints();
+        OGRPolygon poly;
+        poly.addRingDirectly(make_ogr_ring(sliver, reversed));
+
+        for (const OGRGeometry* input :
+             {static_cast<const OGRGeometry*>(&line), static_cast<const OGRGeometry*>(&poly)})
+        {
+          ++tested;
+          std::unique_ptr<OGRGeometry> output(keep_inside ? Fmi::OGR::lineclip(*input, box)
+                                                          : Fmi::OGR::linecut(*input, box));
+          if (std::abs(length(*output) - expected) > tolerance && ++errors <= 5)
+          {
+            std::cerr << "\n\tinput   :\t" << Fmi::OGR::exportToWkt(*input, 17)
+                      << "\n\texpected length:\t" << expected << "\n\tresult length  :\t"
+                      << length(*output) << "\n\tresult  :\t" << Fmi::OGR::exportToWkt(*output, 17)
+                      << "\n";
+          }
+        }
+      }
+    }
+
+    if (errors > 0)
+      TEST_FAILED("Test failed with " + std::to_string(errors) + " errors out of " +
+                  std::to_string(tested));
+  }
 }
 }  // namespace RandomSlivers
 
 void polyclip_randomized()
 {
-  RandomSlivers::run(true);
+  RandomSlivers::polygons(true);
   TEST_PASSED();
 }
 
 void polycut_randomized()
 {
-  RandomSlivers::run(false);
+  RandomSlivers::polygons(false);
+  TEST_PASSED();
+}
+
+void lineclip_randomized()
+{
+  RandomSlivers::lines(true);
+  TEST_PASSED();
+}
+
+void linecut_randomized()
+{
+  RandomSlivers::lines(false);
+  TEST_PASSED();
+}
+
+// Corner cases found by the randomized tests
+void clip_corner_cases()
+{
+  using namespace Fmi;
+  Box box(0, 0, 10, 10, 10, 10);
+
+  // clang-format off
+  std::vector<std::pair<std::string, std::string>> mytests = {
+      // A segment nearly parallel to the top edge passes the top right corner 1e-16 above it,
+      // and enters the box through the top edge. The rounded crossing with the right edge is
+      // exactly at the corner, which used to be taken as the entry point.
+      {"LINESTRING (10.841667461377764 10.00000000000071,9.995668304627111 9.999999999999996)",
+       "LINESTRING (9.999877255655722 10,9.995668304627111 9.999999999999996)"},
+      // A line going in and straight back out keeps both segments
+      {"LINESTRING (-1 5,5 5,-1 5)", "LINESTRING (0 5,5 5,0 5)"}};
+  // clang-format on
+
+  int errors = 0;
+  for (const auto& test : mytests)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(test.first.c_str(), nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED("Failed to parse input " + test.first);
+    OGRGeometry* expected = nullptr;
+    if (OGRGeometryFactory::createFromWkt(test.second.c_str(), nullptr, &expected) != OGRERR_NONE)
+      TEST_FAILED("Failed to parse expected result " + test.second);
+    std::unique_ptr<OGRGeometry> output(OGR::lineclip(*input, box));
+    OGRGeometryFactory::destroyGeometry(input);
+
+    // Compare the coordinates with a tolerance far below the errors being tested
+    const auto* line = dynamic_cast<const OGRLineString*>(output.get());
+    const auto* ok = expected->toLineString();
+    bool same = (line != nullptr && line->getNumPoints() == ok->getNumPoints());
+    for (int i = 0; same && i < ok->getNumPoints(); i++)
+      same = (std::abs(line->getX(i) - ok->getX(i)) < 1e-12 &&
+              std::abs(line->getY(i) - ok->getY(i)) < 1e-12);
+    OGRGeometryFactory::destroyGeometry(expected);
+
+    if (!same)
+    {
+      ++errors;
+      std::cerr << "\n\tinput   :\t" << test.first << "\n\texpected:\t" << test.second
+                << "\n\tresult  :\t" << OGR::exportToWkt(*output, 17) << "\n";
+    }
+  }
+  if (errors > 0)
+    TEST_FAILED("Test failed with " + std::to_string(errors) + " errors");
   TEST_PASSED();
 }
 
@@ -2443,6 +2744,9 @@ class tests : public tframe::tests
     TEST(polyclip_robustness);
     TEST(polyclip_randomized);
     TEST(polycut_randomized);
+    TEST(lineclip_randomized);
+    TEST(linecut_randomized);
+    TEST(clip_corner_cases);
     TEST(linecut);
     TEST(polycut);
     TEST(linecut_shape_rect);
