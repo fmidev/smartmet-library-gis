@@ -2791,6 +2791,31 @@ void construct_geometry()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+void despeckle_empty()
+{
+  using namespace Fmi;
+
+  const char* inputs[] = {"POLYGON EMPTY", "MULTIPOLYGON (EMPTY,((0 0,0 10,10 10,10 0,0 0)))"};
+  const char* expected[] = {"", "MULTIPOLYGON (((0 0,0 10,10 10,10 0,0 0)))"};
+
+  for (int i = 0; i < 2; i++)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(inputs[i], nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + inputs[i]);
+    std::unique_ptr<OGRGeometry> in(input);
+    // The limit is in square kilometers, and the test polygon is tiny
+    std::unique_ptr<OGRGeometry> out(OGR::despeckle(*in, 1e-9));
+    const string ret = (out ? OGR::exportToWkt(*out) : "");
+    if (ret != expected[i])
+      TEST_FAILED(std::string("Input ") + inputs[i] + ": expected '" + expected[i] + "', got '" +
+                  ret + "'");
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2824,6 +2849,7 @@ class tests : public tframe::tests
     TEST(despeckle);
     TEST(despeckle_geography);
     TEST(construct_geometry);
+    TEST(despeckle_empty);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);

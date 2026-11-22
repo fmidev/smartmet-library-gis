@@ -30,7 +30,7 @@ double geographic_area(const OGRLineString *theGeom)
 
     std::size_t npoints = theGeom->getNumPoints();
 
-    for (std::size_t i = 0; i < npoints - 1; i++)
+    for (std::size_t i = 0; i + 1 < npoints; i++)
     {
       double x1 = theGeom->getX(i) * boost::math::double_constants::degree;
       double y1 = theGeom->getY(i) * boost::math::double_constants::degree;
@@ -106,6 +106,11 @@ OGRPolygon *despeckle_polygon(const OGRPolygon *theGeom, double theLimit, bool t
 {
   try
   {
+    // An empty polygon has no rings at all
+
+    if (theGeom == nullptr || theGeom->IsEmpty())
+      return nullptr;
+
     // Quick exit if the exterior is too small
 
     const auto *exterior = theGeom->getExteriorRing();
