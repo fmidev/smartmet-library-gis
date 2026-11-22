@@ -387,13 +387,15 @@ OGRGeometry* Fmi::OGR::constructGeometry(const CoordinatePoints& theCoordinates,
     {
       if (iter != theCoordinates.begin())
         wkt += ", ";
-      wkt += fmt::format("%f %f", iter->first, iter->second);
+      wkt += fmt::format("{} {}", iter->first, iter->second);
     }
     wkt += (geomtype == wkbPolygon ? "))" : ")");
 
     const char* pBuff = wkt.c_str();
 
-    ogrGeom->importFromWkt(&pBuff);
+    if (ogrGeom->importFromWkt(&pBuff) != OGRERR_NONE)
+      throw Fmi::Exception(BCP, "Failed to construct a geometry from the coordinates")
+          .addParameter("WKT", wkt);
 
     OGRSpatialReference srs;
     srs.importFromEPSGA(theEPSGNumber);

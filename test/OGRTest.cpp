@@ -2757,6 +2757,40 @@ void grid_north_rotlatlon_wkt()
   TEST_PASSED();
 }  // namespace Tests
 
+// ----------------------------------------------------------------------
+
+void construct_geometry()
+{
+  using namespace Fmi;
+
+  OGR::CoordinatePoints points{{24, 60}, {25, 60}, {25, 61}, {24, 60}};
+
+  {
+    std::unique_ptr<OGRGeometry> geom(OGR::constructGeometry(points, wkbPolygon, 4326));
+    const string ok = "POLYGON ((24 60,25 60,25 61,24 60))";
+    const string ret = OGR::exportToWkt(*geom, 1);
+    if (ret != ok)
+      TEST_FAILED("Expected " + ok + ", got " + ret);
+  }
+  {
+    std::unique_ptr<OGRGeometry> geom(OGR::constructGeometry(points, wkbLineString, 4326));
+    const string ok = "LINESTRING (24 60,25 60,25 61,24 60)";
+    const string ret = OGR::exportToWkt(*geom, 1);
+    if (ret != ok)
+      TEST_FAILED("Expected " + ok + ", got " + ret);
+  }
+  {
+    OGR::CoordinatePoints point{{24.5, 60.25}};
+    std::unique_ptr<OGRGeometry> geom(OGR::constructGeometry(point, wkbPoint, 4326));
+    const string ok = "POINT (24.5 60.25)";
+    const string ret = OGR::exportToWkt(*geom);
+    if (ret != ok)
+      TEST_FAILED("Expected " + ok + ", got " + ret);
+  }
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2789,6 +2823,7 @@ class tests : public tframe::tests
     TEST(expand_geometry);
     TEST(despeckle);
     TEST(despeckle_geography);
+    TEST(construct_geometry);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);
