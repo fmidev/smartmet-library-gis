@@ -2398,12 +2398,14 @@ void polyclip_segmentation()
 
   const double max_segment_length = 2.5;
 
-  int ntests = 6;
-  char* mytests[6][2] = {
+  int ntests = 7;
+  char* mytests[7][2] = {
       // polygon surrounds the rectangle
       {"POLYGON ((-1 -1,-1 11,11 11,11 -1,-1 -1))",
        "POLYGON ((0 0,2.5 0.0,5 0,7.5 0.0,10 0,10.0 2.5,10 5,10.0 7.5,10 10,7.5 10.0,5 10,2.5 "
        "10.0,0 10,0.0 7.5,0 5,0.0 2.5,0 0))"},
+      // polygon covers one corner of the rectangle: the new edges along the box are split too
+      {"POLYGON ((-1 -1,-1 5,5 5,5 -1,-1 -1))", "POLYGON ((0 0,2.5 0.0,5 0,5 5,0 5,0.0 2.5,0 0))"},
       // Polygon with hole which surrounds the rectangle
       {"POLYGON ((-2 -2,-2 12,12 12,12 -2,-2 -2),(-1 -1,11 -1,11 11,-1 11,-1 -1))",
        "GEOMETRYCOLLECTION EMPTY"},

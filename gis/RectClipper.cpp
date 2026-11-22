@@ -339,10 +339,34 @@ bool is_complete(const OGRLinearRing& ring, bool cw, bool keep_inside)
  */
 // ----------------------------------------------------------------------
 
+// Add intermediate points when moving along the box boundary from the end of the ring to
+// the given point so that no new edge is longer than the given maximum. The end point
+// itself is not added.
+
+void add_boundary_points(OGRLinearRing &ring, double x2, double y2, double max_length)
+{
+  if (max_length <= 0)
+    return;
+
+  const int nr = ring.getNumPoints();
+  if (nr == 0)
+    return;
+
+  const double x1 = ring.getX(nr - 1);
+  const double y1 = ring.getY(nr - 1);
+  const double length = std::hypot(x2 - x1, y2 - y1);
+  if (!(length > max_length))
+    return;
+
+  const int n = static_cast<int>(std::ceil(length / max_length));
+  for (int i = 1; i < n; i++)
+    ring.addPoint(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n);
+}
+
 void connectLines(std::list<OGRLinearRing*>& theRings,
                   std::list<OGRLineString*>& theLines,
                   const Fmi::Box& theBox,
-                  double /*max_length*/,
+                  double max_length,
                   bool keep_inside,
                   bool exterior)
 {
@@ -404,7 +428,10 @@ void connectLines(std::list<OGRLinearRing*>& theRings,
         cornerSteps = 0;
         std::unique_ptr<OGRLineString> line(remaining.release(best));
         if (x1 != line->getX(0) || y1 != line->getY(0))
+        {
+          add_boundary_points(*ring, line->getX(0), line->getY(0), max_length);
           ring->addSubLineString(line.get());
+        }
         else
           ring->addSubLineString(line.get(), 1);
       }
@@ -414,6 +441,7 @@ void connectLines(std::list<OGRLinearRing*>& theRings,
         if (cornerSteps > 5)
           throw Fmi::Exception(BCP, "Stuck, discarding ring");
 
+        add_boundary_points(*ring, x2, y2, max_length);
         ring->addPoint(x2, y2);
       }
 
