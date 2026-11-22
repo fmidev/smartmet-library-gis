@@ -187,6 +187,28 @@ void bbox_filter_skips_outside()
 
 // ----------------------------------------------------------------------
 
+void bbox_filter_keeps_polygon_around_the_globe()
+{
+  // Antarctica is stored with longitudes 0...360: it overlaps every longitude range
+  TmpFile tmp(make_tmp_path("bbox360"));
+  PolygonSpec antarctica{1, 1, 1000, {{0, -90}, {360, -90}, {360, -63}, {0, -63}}};
+  write_file(tmp.path(), {antarctica});
+
+  Fmi::Gshhs::Options opts;
+  opts.minLongitude = 20;
+  opts.maxLongitude = 30;
+  opts.minLatitude = -90;
+  opts.maxLatitude = -60;
+
+  auto geom = Fmi::Gshhs::read(tmp.path(), opts);
+  auto* mp = geom->toMultiPolygon();
+  if (mp->getNumGeometries() != 1)
+    TEST_FAILED("A polygon spanning all longitudes should overlap the bounding box");
+  TEST_PASSED();
+}
+
+// ----------------------------------------------------------------------
+
 void min_island_area_filter()
 {
   TmpFile tmp(make_tmp_path("island_area"));
@@ -389,6 +411,7 @@ class tests : public tframe::tests
     TEST(empty_file);
     TEST(single_square);
     TEST(bbox_filter_skips_outside);
+    TEST(bbox_filter_keeps_polygon_around_the_globe);
     TEST(min_island_area_filter);
     TEST(min_lake_area_filter);
     TEST(min_lake_roundness_filter);

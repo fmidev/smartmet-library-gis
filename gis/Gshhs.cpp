@@ -81,6 +81,10 @@ bool overlaps(const RawHeader& h, const Options& opts)
     return x;
   };
 
+  // A polygon spanning all longitudes would wrap into a single meridian
+  if (e - w >= 360.0)
+    return !(s > opts.maxLatitude || n < opts.minLatitude);
+
   const double ww = wrap(w);
   const double ee = wrap(e);
 
