@@ -132,8 +132,10 @@ void removeDoubles(OGRLineString &line)
     int len = line.getNumPoints();
     for (int t = 1; t < len; t++)
     {
-      if ((int)(100000 * line.getX(t - 1)) == (int)(100000 * line.getX(t)) &&
-          (int)(100000 * line.getY(t - 1)) == (int)(100000 * line.getY(t)))
+      // Compare with 5 decimals. The values must not be cast to int: large projected
+      // coordinates would overflow and all points would look the same.
+      if (std::trunc(100000 * line.getX(t - 1)) == std::trunc(100000 * line.getX(t)) &&
+          std::trunc(100000 * line.getY(t - 1)) == std::trunc(100000 * line.getY(t)))
       // if (line.getX(t - 1) == line.getX(t) && line.getY(t - 1) == line.getY(t))
       {
         if ((t + 1) < len)
