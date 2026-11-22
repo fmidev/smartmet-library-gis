@@ -176,10 +176,13 @@ bool box_inside_ring(const Box &theBox, const OGRLinearRing &theRing)
 {
   try
   {
-    return (OGR::inside(theRing, theBox.xmin(), theBox.ymin()) &&
-            OGR::inside(theRing, theBox.xmin(), theBox.ymax()) &&
-            OGR::inside(theRing, theBox.xmax(), theBox.ymin()) &&
-            OGR::inside(theRing, theBox.xmax(), theBox.ymax()));
+    // The ring does not go through the interior of the box, hence the center decides. The
+    // corners cannot be used: the ring may run along the box edges or through a corner, and
+    // a point on the ring is inside or outside depending on which side the ring is on.
+
+    return OGR::inside(theRing,
+                       0.5 * (theBox.xmin() + theBox.xmax()),
+                       0.5 * (theBox.ymin() + theBox.ymax()));
   }
   catch (...)
   {

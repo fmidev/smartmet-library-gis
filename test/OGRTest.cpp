@@ -2816,6 +2816,39 @@ void despeckle_empty()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+void polyclip_box_boundary()
+{
+  using namespace Fmi;
+  using Fmi::Box;
+
+  Box box(0, 0, 10, 10, 10, 10);
+
+  // Polygons which cover the box and run along its top or right edge or through a corner
+  const char* inputs[] = {"POLYGON ((-10 -5,10 -5,10 15,-10 15,-10 -5))",
+                          "POLYGON ((-10 -5,15 -5,15 10,-10 10,-10 -5))",
+                          "POLYGON ((-5 -5,10 0,15 15,-5 15,-5 -5))",
+                          "POLYGON ((0 -5,15 -5,15 15,0 15,0 -5))",
+                          "POLYGON ((-5 0,15 0,15 15,-5 15,-5 0))"};
+
+  const string ok = "POLYGON ((0 0,10 0,10 10,0 10,0 0))";
+
+  for (const auto* wkt : inputs)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+    std::unique_ptr<OGRGeometry> out(OGR::polyclip(*in, box));
+    const string ret = OGR::exportToWkt(*out);
+    if (ret != ok)
+      TEST_FAILED(std::string("Input ") + wkt + ": expected " + ok + ", got " + ret);
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2850,6 +2883,7 @@ class tests : public tframe::tests
     TEST(despeckle_geography);
     TEST(construct_geometry);
     TEST(despeckle_empty);
+    TEST(polyclip_box_boundary);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);
