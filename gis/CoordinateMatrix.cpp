@@ -55,7 +55,8 @@ CoordinateMatrix::CoordinateMatrix(
 void CoordinateMatrix::swap(CoordinateMatrix& other) noexcept
 {
   std::swap(m_width, other.m_width);
-  std::swap(m_width, other.m_height);
+  std::swap(m_height, other.m_height);
+  std::swap(m_hash, other.m_hash);
   std::swap(m_x, other.m_x);
   std::swap(m_y, other.m_y);
 }
