@@ -136,7 +136,7 @@ Shape_sphere::Shape_sphere(double theX, double theY, double theRadius)
     sr_latlon.importFromEPSG(4326);
     sr_latlon.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
-    sr.SetAE(itsX, itsY, 0, 0);
+    sr.SetAE(itsY, itsX, 0, 0);  // latitude first
     sr.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
     /*
     // Mercator

@@ -224,3 +224,12 @@ I:POLYGON ((-9 -9,-9 9,9 9,9 -9,-9 -9),(-1 -1,1 -1,1 1,-1 1,-1 -1))
 O:GEOMETRYCOLLECTION (POLYGON ((-1 -1,-1 1,1 1,1 -1,-1 -1)),LINESTRING (-1 -1,1 -1,1 1,-1 1,-1 -1))
 
 #########################################################################
+
+#########################################################################
+
+# center away from the equator and the prime meridian: 200 km to the north is 1.8 degrees
+T:centered_at_25_60
+F:LINECLIP
+S:SPHERE,25,60,200000,3
+I:LINESTRING (25 60,25 70)
+O:LINESTRING (25 60,25 61.8)
