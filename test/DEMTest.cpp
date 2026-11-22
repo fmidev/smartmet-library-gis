@@ -1,4 +1,5 @@
 #include "DEM.h"
+#include "SrtmTile.h"
 #include <regression/tframe.h>
 #include <iomanip>
 #include <iostream>
@@ -182,6 +183,25 @@ void resolution()
   TEST_PASSED();
 }
 
+void tile_names()
+{
+  // The name gives the lower left corner of a 1x1 degree tile: N00..N89, S01..S90,
+  // E000..E179 and W001..W180. Other names would be placed outside the tile matrix.
+
+  for (const char* name : {"N00E000.hgt", "N89E179.hgt", "S90W180.hgt", "S01W001.hgt"})
+    if (!Fmi::SrtmTile::valid_path(name))
+      TEST_FAILED(std::string(name) + " should be a valid tile name");
+
+  for (const char* name :
+       {"N90E000.hgt", "N99E000.hgt", "S91E000.hgt", "N00E180.hgt", "N00E999.hgt", "N00W181.hgt"})
+    if (Fmi::SrtmTile::valid_path(name))
+      TEST_FAILED(std::string(name) + " should not be a valid tile name");
+
+  TEST_PASSED();
+}
+
+// ----------------------------------------------------------------------
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -192,6 +212,7 @@ class tests : public tframe::tests
   {
     TEST(elevation);
     TEST(resolution);
+    TEST(tile_names);
   }
 
 };  // class tests

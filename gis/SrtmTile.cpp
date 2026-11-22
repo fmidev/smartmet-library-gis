@@ -27,10 +27,22 @@ bool SrtmTile::valid_path(const std::string &path)
 
     // Avoid locale locs by not using regex here
     auto name = p.filename().string();
-    return (name.size() == 1 + 2 + 1 + 3 + 4 && (name[0] == 'N' || name[0] == 'S') &&
-            std::isdigit(name[1]) && std::isdigit(name[2]) && (name[3] == 'E' || name[3] == 'W') &&
-            std::isdigit(name[4]) && std::isdigit(name[5]) && std::isdigit(name[6]) &&
-            name[7] == '.' && name[8] == 'h' && name[9] == 'g' && name[10] == 't');
+    if (!(name.size() == 1 + 2 + 1 + 3 + 4 && (name[0] == 'N' || name[0] == 'S') &&
+          std::isdigit(name[1]) && std::isdigit(name[2]) && (name[3] == 'E' || name[3] == 'W') &&
+          std::isdigit(name[4]) && std::isdigit(name[5]) && std::isdigit(name[6]) &&
+          name[7] == '.' && name[8] == 'h' && name[9] == 'g' && name[10] == 't'))
+      return false;
+
+    // The name is the lower left corner of the tile, which must be on the globe. Otherwise
+    // the tile would be placed outside the matrix of tiles.
+
+    const int lat = 10 * (name[1] - '0') + (name[2] - '0');
+    const int lon = 100 * (name[4] - '0') + 10 * (name[5] - '0') + (name[6] - '0');
+
+    const bool lat_ok = (name[0] == 'N' ? lat <= 89 : lat >= 1 && lat <= 90);
+    const bool lon_ok = (name[3] == 'E' ? lon <= 179 : lon >= 1 && lon <= 180);
+
+    return lat_ok && lon_ok;
   }
   catch (...)
   {
