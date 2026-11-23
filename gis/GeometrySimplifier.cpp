@@ -239,6 +239,49 @@ class LineSimplifier
     return keep;
   }
 
+  // The points to keep in a ring without anchors which is shared with other geometries. The
+  // ring must be simplified the same way in all of them, hence the result must not depend on
+  // the start vertex or the direction of the ring: the ring is processed starting from its
+  // smallest vertex in the direction chosen by simplify_segment.
+  std::vector<bool> simplify_unanchored_shared(const std::vector<OGRPoint>& all_pts,
+                                               int effective_n) const
+  {
+    int start = 0;
+    for (int i = 1; i < effective_n; i++)
+      if (point_less(all_pts[i], all_pts[start]))
+        start = i;
+
+    // Around the ring from the start vertex back to it. The vertices next to the start
+    // vertex decide the direction, since the ends of the sequence are equal.
+    std::vector<OGRPoint> pts;
+    pts.reserve(effective_n + 1);
+    for (int i = 0; i <= effective_n; i++)
+      pts.push_back(all_pts[(start + i) % effective_n]);
+
+    const bool reversed = point_less(pts[effective_n - 1], pts[1]);
+    if (reversed)
+      std::reverse(pts.begin(), pts.end());
+
+    auto seq_keep = simplify_vw(pts, m_tolerance);
+
+    if (reversed)
+      std::reverse(seq_keep.begin(), seq_keep.end());
+
+    std::vector<bool> keep(effective_n, false);
+    int kept = 0;
+    for (int i = 0; i < effective_n; i++)
+      if (seq_keep[i])
+      {
+        keep[(start + i) % effective_n] = true;
+        kept++;
+      }
+
+    // Ensure at least 3 vertices survive
+    if (kept < 3)
+      keep.assign(effective_n, true);
+    return keep;
+  }
+
   // Simplify the segments between consecutive anchors of a closed ring, wrapping around
   void simplify_closed_segments(const std::vector<OGRPoint>& all_pts,
                                 const std::vector<int>& anchor_indices,
@@ -329,8 +372,17 @@ class LineSimplifier
 
     // If no anchors at all (e.g. standalone ring with no topology), simplify the whole ring.
     if (anchor_indices.empty())
-      return build_output(
-          geom, all_pts, simplify_unanchored(all_pts, effective_n), effective_n, closed);
+    {
+      // Topology is preserved if the vertices have been counted
+      const bool shared =
+          closed && std::any_of(m_counts.begin(), m_counts.end(), [](int n) { return n != 0; });
+      return build_output(geom,
+                          all_pts,
+                          shared ? simplify_unanchored_shared(all_pts, effective_n)
+                                 : simplify_unanchored(all_pts, effective_n),
+                          effective_n,
+                          closed);
+    }
 
     // Segment-based simplification between consecutive anchors
     std::vector<bool> keep(effective_n, false);

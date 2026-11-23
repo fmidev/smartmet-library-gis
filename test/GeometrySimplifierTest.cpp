@@ -3,6 +3,7 @@
 #include "OGR.h"
 #include "Types.h"
 #include <regression/tframe.h>
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <ogr_geometry.h>
@@ -232,6 +233,40 @@ void types_and_spatial_reference()
   TEST_PASSED();
 }
 
+// A ring shared completely by two polygons (a hole and the polygon filling it) has no
+// anchor points. It must be simplified the same way in both polygons, whatever vertex the
+// rings start from and whichever way they go around.
+void shared_ring_without_anchors()
+{
+  const char* outer[] = {
+      "POLYGON ((0 0,100 0,100 100,0 100,0 0),(50 39.9,40 40,40 60,60 60,60 40,50 39.9))",
+      "POLYGON ((0 0,100 0,100 100,0 100,0 0),(40 60,60 60,60 40,50 39.9,40 40,40 60))"};
+  const char* inner[] = {"POLYGON ((40 40,50 39.9,60 40,60 60,40 60,40 40))",
+                         "POLYGON ((60 60,40 60,40 40,50 39.9,60 40,60 60))"};
+
+  for (const auto* a : outer)
+    for (const auto* b : inner)
+    {
+      std::vector<OGRGeometryPtr> geoms = {make_geom(a), make_geom(b)};
+
+      GeometrySimplifier simplifier;
+      simplifier.type(GeometrySimplifier::Type::VisvalingamWhyatt);
+      simplifier.tolerance(2);
+      simplifier.apply(geoms, true);
+
+      double area = 0;
+      for (const auto& geom : geoms)
+        area += dynamic_cast<const OGRPolygon&>(*geom).get_Area();
+
+      // No gap or overlap may appear between the polygons
+      if (std::abs(area - 10000) > 1e-9)
+        TEST_FAILED(std::string("Total area should remain 10000, got ") + std::to_string(area) +
+                    " for " + a + " and " + b);
+    }
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -244,6 +279,7 @@ class tests : public tframe::tests
     TEST(degenerate_protection);
     TEST(none_type);
     TEST(types_and_spatial_reference);
+    TEST(shared_ring_without_anchors);
   }
 };
 
