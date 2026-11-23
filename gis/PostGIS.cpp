@@ -491,7 +491,7 @@ void add_field_attribute(OGRFeature& feature,
 
 // ----------------------------------------------------------------------
 /*!
- * \brief Add the wanted fields of the feature as attributes, unset fields as empty strings
+ * \brief Add the wanted fields as attributes, unset and NULL fields as empty strings
  */
 // ----------------------------------------------------------------------
 
@@ -508,7 +508,8 @@ void add_attributes(OGRFeature& feature,
 
     if (theFieldNames.find(fieldname) == theFieldNames.end())
       continue;
-    if (feature.IsFieldSet(iField) == 0)
+    // A database NULL is a set field, but its value is not usable
+    if (!feature.IsFieldSetAndNotNull(iField))
     {
       item.attributes.insert(make_pair(fieldname, ""));
       continue;
