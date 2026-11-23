@@ -1300,6 +1300,13 @@ void Fmi::ShapeClipper::reconnectWithShape(double theMaximumSegmentLength)
 
     for (auto *exterior : itsExteriorRings)
     {
+      // Skip degenerate rings with fewer than 4 points, as RectClipper does: a sliver
+      // which touches the shape may be reduced to a point or a line
+      if (exterior->getNumPoints() < 4)
+      {
+        delete exterior;
+        continue;
+      }
       auto *poly = new OGRPolygon;
       poly->addRingDirectly(exterior);
       itsPolygons.push_back(poly);
@@ -1352,6 +1359,13 @@ void Fmi::ShapeClipper::reconnectWithoutShape()
     // Build polygons starting from the built exterior rings
     for (auto *exterior : itsExteriorRings)
     {
+      // Skip degenerate rings with fewer than 4 points, as RectClipper does: a sliver
+      // which touches the shape may be reduced to a point or a line
+      if (exterior->getNumPoints() < 4)
+      {
+        delete exterior;
+        continue;
+      }
       auto *poly = new OGRPolygon;
       poly->addRingDirectly(exterior);
       itsPolygons.push_back(poly);

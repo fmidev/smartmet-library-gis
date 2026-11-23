@@ -2924,6 +2924,28 @@ void polycut_shape_rect_touching_hole()
   TEST_PASSED();
 }
 
+// The spike of polyclip_spike clipped with a rectangle shape
+void polyclip_shape_rect_spike()
+{
+  using namespace Fmi;
+
+  Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(0, 0, 10, 10);
+
+  const std::string wkt = "POLYGON ((-1 5,1e-20 5,-1 0,-1 5))";
+  const string ok = "GEOMETRYCOLLECTION EMPTY";
+
+  OGRGeometry* input = nullptr;
+  if (OGRGeometryFactory::createFromWkt(wkt.c_str(), nullptr, &input) != OGRERR_NONE)
+    TEST_FAILED("Failed to parse " + wkt);
+  std::unique_ptr<OGRGeometry> in(input);
+  OGR::normalizeWindingOrder(in.get());
+  std::unique_ptr<OGRGeometry> out(OGR::polyclip(*in, shape));
+  const string ret = out ? OGR::exportToWkt(*out) : ok;
+  if (ret != ok)
+    TEST_FAILED("Input " + wkt + ": expected " + ok + ", got " + ret);
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2950,6 +2972,7 @@ class tests : public tframe::tests
     TEST(linecut_shape_rect);
     TEST(polycut_shape_rect);
     TEST(polycut_shape_rect_touching_hole);
+    TEST(polyclip_shape_rect_spike);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);
