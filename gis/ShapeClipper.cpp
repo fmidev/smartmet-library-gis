@@ -1259,7 +1259,13 @@ void Fmi::ShapeClipper::reconnectWithShape(double theMaximumSegmentLength)
 
     // Make hole if necessary
 
-    if (!itsKeepInsideFlag && itsAddShapeFlag && itsInteriorLines.empty())
+    // A hole touching the shape from the outside at the first vertex of the hole is a closed
+    // interior line: a complete hole, which does not replace the hole made by the shape.
+
+    if (!itsKeepInsideFlag && itsAddShapeFlag &&
+        std::all_of(itsInteriorLines.begin(),
+                    itsInteriorLines.end(),
+                    [](const OGRLineString *line) { return line->get_IsClosed() != 0; }))
     {
       auto *ring = itsShape->makeHole(theMaximumSegmentLength);
       itsInteriorRings.push_back(ring);

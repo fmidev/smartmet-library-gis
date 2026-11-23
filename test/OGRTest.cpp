@@ -2891,6 +2891,39 @@ void polyclip_hole_through_edge_at_vertices()
   TEST_PASSED();
 }
 
+// A hole outside the shape touching it at the first vertex of the hole
+void polycut_shape_rect_touching_hole()
+{
+  using namespace Fmi;
+
+  Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(0, 0, 10, 10);
+
+  // The same hole starting from each of its vertices: the rectangle must be cut out every time
+  const char* inputs[] = {
+      "POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(10 5,13 7,13 3,10 5))",
+      "POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(13 7,13 3,10 5,13 7))",
+      "POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(13 3,10 5,13 7,13 3))"};
+
+  for (const auto* wkt : inputs)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+    std::unique_ptr<OGRGeometry> out(OGR::polycut(*in, shape));
+    auto* poly = dynamic_cast<OGRPolygon*>(out.get());
+    if (poly == nullptr)
+      TEST_FAILED(std::string("Input ") + wkt + ": expected a polygon, got " +
+                  OGR::exportToWkt(*out));
+    const double area = poly->get_Area();
+    if (std::abs(area - 1494) > 1e-6)
+      TEST_FAILED(std::string("Input ") + wkt + ": expected area 1494, got " +
+                  std::to_string(area) + " for " + OGR::exportToWkt(*out));
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2916,6 +2949,7 @@ class tests : public tframe::tests
     TEST(polycut_shape_multiple_touches);
     TEST(linecut_shape_rect);
     TEST(polycut_shape_rect);
+    TEST(polycut_shape_rect_touching_hole);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);
