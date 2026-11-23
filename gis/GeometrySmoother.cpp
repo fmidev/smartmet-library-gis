@@ -487,6 +487,32 @@ OGRMultiPolygon* apply_filter(const OGRMultiPolygon* geom, LineFilter& filter, u
   }
 }
 
+OGRMultiLineString* apply_filter(const OGRMultiLineString* geom,
+                                 LineFilter& filter,
+                                 uint iterations)
+{
+  try
+  {
+    if (geom == nullptr || geom->IsEmpty() != 0)
+      return nullptr;
+
+    auto* out = new OGRMultiLineString();
+
+    for (int i = 0, n = geom->getNumGeometries(); i < n; ++i)
+    {
+      auto* new_g = apply_filter(geom->getGeometryRef(i), filter, iterations);
+      if (new_g != nullptr)
+        out->addGeometryDirectly(new_g);
+    }
+
+    return out;
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
+
 OGRGeometryCollection* apply_filter(const OGRGeometryCollection* geom,
                                     LineFilter& filter,
                                     uint iterations)
@@ -580,7 +606,11 @@ void apply_filter(OGRGeometryPtr& geom_ptr, LineFilter& filter, uint iterations)
 {
   try
   {
-    geom_ptr.reset(apply_filter(geom_ptr.get(), filter, iterations));
+    auto* out = apply_filter(geom_ptr.get(), filter, iterations);
+    // The result is in the same spatial reference
+    if (out != nullptr)
+      out->assignSpatialReference(geom_ptr->getSpatialReference());
+    geom_ptr.reset(out);
   }
   catch (...)
   {

@@ -360,7 +360,18 @@ OGRLineString* apply_simplify(const OGRLineString* geom, LineSimplifier& simplif
       return nullptr;
 
     simplifier.init_counts(geom);
-    return simplifier.simplify(geom);
+    auto* result = simplifier.simplify(geom);
+
+    // A closed line is simplified as a ring, but a linestring must remain a linestring
+    if (dynamic_cast<const OGRLinearRing*>(result) != nullptr &&
+        dynamic_cast<const OGRLinearRing*>(geom) == nullptr)
+    {
+      auto* line = new OGRLineString;
+      line->addSubLineString(result);
+      delete result;
+      return line;
+    }
+    return result;
   }
   catch (...)
   {
@@ -447,6 +458,30 @@ OGRMultiPolygon* apply_simplify(const OGRMultiPolygon* geom, LineSimplifier& sim
   }
 }
 
+OGRMultiLineString* apply_simplify(const OGRMultiLineString* geom, LineSimplifier& simplifier)
+{
+  try
+  {
+    if (geom == nullptr || geom->IsEmpty() != 0)
+      return nullptr;
+
+    auto* out = new OGRMultiLineString();
+
+    for (int i = 0, n = geom->getNumGeometries(); i < n; ++i)
+    {
+      auto* new_g = apply_simplify(geom->getGeometryRef(i), simplifier);
+      if (new_g != nullptr)
+        out->addGeometryDirectly(new_g);
+    }
+
+    return out;
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
+
 OGRGeometryCollection* apply_simplify(const OGRGeometryCollection* geom, LineSimplifier& simplifier)
 {
   try
@@ -507,7 +542,11 @@ void apply_simplify(OGRGeometryPtr& geom_ptr, LineSimplifier& simplifier)
 {
   try
   {
-    geom_ptr.reset(apply_simplify(geom_ptr.get(), simplifier));
+    auto* out = apply_simplify(geom_ptr.get(), simplifier);
+    // The result is in the same spatial reference
+    if (out != nullptr)
+      out->assignSpatialReference(geom_ptr->getSpatialReference());
+    geom_ptr.reset(out);
   }
   catch (...)
   {

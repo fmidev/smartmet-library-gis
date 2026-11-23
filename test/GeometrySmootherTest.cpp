@@ -8,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <ogr_geometry.h>
+#include <ogr_spatialref.h>
 #include <string>
 #include <vector>
 
@@ -182,6 +183,46 @@ void points()
   TEST_PASSED();
 }
 
+// The geometry types and the spatial reference must not change
+void types_and_spatial_reference()
+{
+  OGRSpatialReference srs;
+  srs.importFromEPSG(3067);
+
+  const char* inputs[] = {"MULTILINESTRING ((0 0,10 0,10 10,0 10,0 0),(20 0,30 0,30 10))",
+                          "LINESTRING (0 0,10 0,10 10,0 10,0 0)",
+                          "LINESTRING (0 0,10 0,10 10,0 10)",
+                          "POLYGON ((0 0,10 0,10 10,0 10,0 0))",
+                          "MULTIPOLYGON (((0 0,10 0,10 10,0 10,0 0)))"};
+
+  for (const auto* wkt : inputs)
+  {
+    OGRGeometry* input = nullptr;
+    OGRGeometryFactory::createFromWkt(wkt, &srs, &input);
+    std::vector<OGRGeometryPtr> geoms = {OGRGeometryPtr(input)};
+
+    GeometrySmoother smoother;
+    smoother.type(GeometrySmoother::Type::Average);
+    smoother.radius(0.5);
+    smoother.iterations(1);
+    smoother.apply(geoms, false);
+
+    const auto& out = geoms[0];
+    char* tmp = nullptr;
+    out->exportToWkt(&tmp);
+    const std::string ret = tmp;
+    CPLFree(tmp);
+
+    // The squares are too large to be modified
+    if (ret != wkt)
+      TEST_FAILED(std::string("Expected ") + wkt + ", got " + ret);
+    if (out->getSpatialReference() == nullptr)
+      TEST_FAILED(std::string("Spatial reference was lost for ") + wkt);
+  }
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -193,6 +234,7 @@ class tests : public tframe::tests
     TEST(apply);
     TEST(taubin);
     TEST(points);
+    TEST(types_and_spatial_reference);
   }
 
 };  // class tests
