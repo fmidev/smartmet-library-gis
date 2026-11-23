@@ -2,6 +2,7 @@
 #include "CoordinateTransformation.h"
 #include "OGR.h"
 #include "Shape.h"
+#include "Shape_circle.h"
 #include "Shape_rect.h"
 #include "SpatialReference.h"
 #include <geos/geom/CoordinateSequence.h>
@@ -2946,6 +2947,51 @@ void polyclip_shape_rect_spike()
   TEST_PASSED();
 }
 
+// Clipping with circles whose intersection points are not exactly on the circle
+void polyclip_shape_circle_accuracy()
+{
+  using namespace Fmi;
+
+  struct Case
+  {
+    double radius;
+    const char* wkt;
+    double area;
+  };
+
+  // A large circle cut by a vertical line: the segment x < 30000.3 of the circle.
+  // A quarter of a small circle whose crossing point with the y-axis is rounded to y > radius.
+  const double r = 50000;
+  const double d = 30000.3;
+  const double segment = M_PI * r * r - (r * r * acos(d / r) - d * sqrt(r * r - d * d));
+
+  const Case cases[] = {
+      {r, "POLYGON ((-90000 -90000,30000.3 -90000,30000.3 90000,-90000 90000,-90000 -90000))",
+       segment},
+      {4.99999995, "POLYGON ((0 0,10 0,10 10,0 10,0 0))", M_PI * 25 / 4}};
+
+  for (const auto& test : cases)
+  {
+    Fmi::Shape_sptr shape = std::make_shared<Shape_circle>(0, 0, test.radius);
+
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(test.wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + test.wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+    std::unique_ptr<OGRGeometry> out(OGR::polyclip(*in, shape));
+    auto* poly = dynamic_cast<OGRPolygon*>(out.get());
+    if (poly == nullptr)
+      TEST_FAILED(std::string("Input ") + test.wkt + ": expected a polygon");
+    // The circle is approximated with line segments
+    const double area = poly->get_Area();
+    if (std::abs(area - test.area) > 0.001 * test.area)
+      TEST_FAILED(std::string("Input ") + test.wkt + ": expected area " +
+                  std::to_string(test.area) + ", got " + std::to_string(area));
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2973,6 +3019,7 @@ class tests : public tframe::tests
     TEST(polycut_shape_rect);
     TEST(polycut_shape_rect_touching_hole);
     TEST(polyclip_shape_rect_spike);
+    TEST(polyclip_shape_circle_accuracy);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);

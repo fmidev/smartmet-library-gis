@@ -49,6 +49,14 @@ double angleDistance_ccw(double a, double b)
   }
 }
 
+// The tolerance for the squared distance from the center of a point on the circle. The
+// coordinates of intersection points are accurate to about 1e-7 only, which gives an error
+// proportional to the radius in the squared distance.
+double edge_tolerance(double radius)
+{
+  return std::max(0.0001, 2e-6 * radius);
+}
+
 double distance(double a, double b)
 {
   try
@@ -241,8 +249,11 @@ bool Shape_circle::isOnEdge(double x, double y, double &angle) const
     double dist = distance(r2, itsRadius2);
     // printf("OnEdge %f,%f  %f %f   %f\n", x, y, r2, itsRadius2, dist);
 
-    if (dist < 0.0001)
+    if (dist < edge_tolerance(itsRadius))
     {
+      // Rounding may put dy slightly above the radius
+      dy = std::min(dy, itsRadius);
+
       if (x >= itsX && y >= itsY)
       {
         angle = asin(dy / itsRadius);
@@ -286,7 +297,7 @@ bool Shape_circle::isOnEdge(double x, double y) const
     double r2 = (dx * dx) + (dy * dy);
     double dist = distance(r2, itsRadius2);
 
-    return (dist < 0.0001);
+    return (dist < edge_tolerance(itsRadius));
   }
   catch (...)
   {
