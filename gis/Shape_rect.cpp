@@ -838,8 +838,11 @@ bool Shape_rect::isInsideRing(const OGRLinearRing &theRing) const
 {
   try
   {
-    return (OGR::inside(theRing, itsXMin, itsYMin) && OGR::inside(theRing, itsXMin, itsYMax) &&
-            OGR::inside(theRing, itsXMax, itsYMin) && OGR::inside(theRing, itsXMax, itsYMax));
+    // This is called when the ring does not go through the interior of the rectangle, hence the
+    // center decides. The corners cannot be used: the ring may run along the edges or through a
+    // corner, and a point on the ring is inside or outside depending on which side the ring is on.
+
+    return OGR::inside(theRing, 0.5 * (itsXMin + itsXMax), 0.5 * (itsYMin + itsYMax));
   }
   catch (...)
   {

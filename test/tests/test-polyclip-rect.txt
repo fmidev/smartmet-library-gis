@@ -665,10 +665,54 @@ O:POLYGON ((1 1,1 9,10 9,10 1,1 1),(5 5,6 5,5 6,5 5))
 
 #########################################################################
 
+# the polygon contains the box and runs along its right edge
+T:77
+F:POLYCLIP
+S:RECT,0,0,10,10
+I:POLYGON ((-10 -5,10 -5,10 15,-10 15,-10 -5))
+O:POLYGON ((0 0,10 0,10 10,0 10,0 0))
+
+#########################################################################
+
+# the polygon contains the box and runs along its top edge
+T:78
+F:POLYCLIP
+S:RECT,0,0,10,10
+I:POLYGON ((-5 -5,15 -5,15 10,-5 10,-5 -5))
+O:POLYGON ((0 0,10 0,10 10,0 10,0 0))
+
+#########################################################################
+
+# the polygon contains the box and passes through its upper right corner
+T:79
+F:POLYCLIP
+S:RECT,0,0,10,10
+I:POLYGON ((-5 -5,15 -5,10 10,-5 15,-5 -5))
+O:POLYGON ((0 0,10 0,10 10,0 10,0 0))
+
+#########################################################################
+
+# the polygon contains the box and passes through its lower right corner
+T:80
+F:POLYCLIP
+S:RECT,0,0,10,10
+I:POLYGON ((-5 -5,10 0,15 15,-5 15,-5 -5))
+O:POLYGON ((0 0,10 0,10 10,0 10,0 0))
+
+#########################################################################
+
+# a hole contains the box and runs along its right edge
+T:81
+F:POLYCLIP
+S:RECT,0,0,10,10
+I:POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-10 -5,-10 15,10 15,10 -5,-10 -5))
+O:GEOMETRYCOLLECTION EMPTY
+
+#########################################################################
 
 # Two holes touch the same clipped exterior line at adjacent vertices (8 5 and 6 5).
 # The line must be split at both touching points.
-T:77
+T:82
 F:POLYCLIP
 S:RECT,0,0,10,10
 I:POLYGON ((-5 -5,15 -5,15 5,8 5,6 5,-5 5,-5 -5),(8 5,8.5 -1,7.5 -1,8 5),(6 5,6.5 -1,5.5 -1,6 5))
