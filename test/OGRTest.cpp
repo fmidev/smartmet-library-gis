@@ -2851,6 +2851,46 @@ void polyclip_box_boundary()
   TEST_PASSED();
 }
 
+// A hole crossing the box edge exactly at its vertices, the exterior surrounds the box
+void polyclip_hole_through_edge_at_vertices()
+{
+  using namespace Fmi;
+  using Fmi::Box;
+
+  Box box(0, 0, 10, 10, 10, 10);
+
+  struct Case
+  {
+    const char* wkt;
+    const char* ok;
+  };
+
+  const Case cases[] = {
+      // the hole starts inside the box
+      {"POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(5 5,0 3,-3 5,0 7,5 5))",
+       "POLYGON ((0 0,10 0,10 10,0 10,0 7,5 5,0 3,0 0))"},
+      // the hole starts outside the box
+      {"POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(-3 5,0 7,5 5,0 3,-3 5))",
+       "POLYGON ((0 0,10 0,10 10,0 10,0 7,5 5,0 3,0 0))"},
+      // a hole touching the edge at one vertex only remains a hole
+      {"POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(5 5,0 5,5 7,5 5))",
+       "POLYGON ((0 0,10 0,10 10,0 10,0 0),(0 5,5 7,5 5,0 5))"}};
+
+  for (const auto& test : cases)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(test.wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + test.wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+    std::unique_ptr<OGRGeometry> out(OGR::polyclip(*in, box));
+    const string ret = OGR::exportToWkt(*out);
+    if (ret != test.ok)
+      TEST_FAILED(std::string("Input ") + test.wkt + ": expected " + test.ok + ", got " + ret);
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -2886,6 +2926,7 @@ class tests : public tframe::tests
     TEST(construct_geometry);
     TEST(despeckle_empty);
     TEST(polyclip_box_boundary);
+    TEST(polyclip_hole_through_edge_at_vertices);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);

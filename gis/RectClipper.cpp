@@ -736,6 +736,21 @@ void Fmi::RectClipper::reconnectWithBox(double theMaximumSegmentLength)
     remove_degenerate(itsExteriorLines);
     remove_degenerate(itsInteriorLines);
 
+    // A hole may cross the box edge exactly at its vertices, in which case its parts inside
+    // the box have been stored as interior lines. When the exterior surrounds the box, an
+    // open interior line cuts the box, and is thus a part of the new exterior. Otherwise it
+    // would be closed along the box edge into a hole sharing an edge with the exterior.
+
+    if (itsKeepInsideFlag && itsAddBoxFlag && itsExteriorLines.empty() &&
+        std::any_of(itsInteriorLines.begin(),
+                    itsInteriorLines.end(),
+                    [](const OGRLineString* line) { return line->get_IsClosed() == 0; }))
+    {
+      std::move(
+          itsInteriorLines.begin(), itsInteriorLines.end(), std::back_inserter(itsExteriorLines));
+      itsInteriorLines.clear();
+    }
+
     // Make exterior box if necessary
 
     if (itsKeepInsideFlag && itsAddBoxFlag && itsExteriorLines.empty())
