@@ -402,8 +402,24 @@ int Shape_sphere::getLineIntersectionPoints(double aX,
 
     if (baX > -0.0001 && baX < 0.0001 && baY > -0.0001 && baY < 0.0001)
     {
-      // Both end points are almost the same (=> same point, not a line)
-      return 5;
+      // Both end points are almost the same (=> same point, not a line). If the end points
+      // are on different sides of the edge the line must still enter or exit: use the outside
+      // point moved onto the edge as the intersection point.
+      const double adx = aX - itsXXDelta;
+      const double ady = aY - itsYYDelta;
+      const double bdx = bX - itsXXDelta;
+      const double bdy = bY - itsYYDelta;
+      const bool aInside = (adx * adx + ady * ady <= itsRadius2);
+      const bool bInside = (bdx * bdx + bdy * bdy <= itsRadius2);
+      if (aInside == bInside)
+        return 5;
+
+      const double ox = (aInside ? bdx : adx);
+      const double oy = (aInside ? bdy : ady);
+      const double scale = itsRadius / sqrt(ox * ox + oy * oy);
+      pX1 = itsXX + ox * scale;
+      pY1 = itsYY + oy * scale;
+      return (aInside ? 2 : 3);
     }
 
     double caX = itsXXDelta - aX;

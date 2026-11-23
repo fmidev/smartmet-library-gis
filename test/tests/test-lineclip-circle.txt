@@ -5,3 +5,24 @@ F:LINECLIP
 S:CIRCLE,0,0,5,3
 I:LINESTRING (-10 0,-5 0)
 O:GEOMETRYCOLLECTION EMPTY
+
+#########################################################################
+
+# a very short segment exits the circle
+T:22
+F:LINECLIP
+S:CIRCLE,0,0,5,6
+I:LINESTRING (0 0,4.99996 0,5.00004 0,5.00004 4,0 4)
+O:MULTILINESTRING ((0 0,4.99996 0.0,5 0),(3 4,0 4))
+
+#########################################################################
+
+# a very short segment enters the circle
+T:23
+F:LINECLIP
+S:CIRCLE,0,0,5,6
+I:LINESTRING (0 4,5.00004 4,5.00004 0,4.99996 0,0 0)
+O:MULTILINESTRING ((0 4,3 4),(5 0,4.99996 0.0,0 0))
+
+#########################################################################
+
