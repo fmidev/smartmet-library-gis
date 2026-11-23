@@ -507,6 +507,10 @@ CrsRegistry::Derived derive_from(const OGRSpatialReference& crs, const std::stri
     {
       // exportToProj may lose the original +type=crs setting, hence we try direct parsing first
       d.projinfo = ProjInfo(desc);
+
+      // +init=epsg:NNNN parses fine but is not expanded: there would be no +proj etc
+      if (d.projinfo.getString("init"))
+        d.projinfo = ProjInfo(OGR::exportToProj(crs));
     }
     catch (...)
     {

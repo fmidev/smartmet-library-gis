@@ -1,3 +1,5 @@
+#include "Interrupt.h"
+#include "ProjInfo.h"
 #include "SpatialReference.h"
 #include <macgyver/StaticCleanup.h>
 #include <regression/tframe.h>
@@ -198,6 +200,37 @@ void fmi_datum()
   TEST_PASSED();
 }
 
+// A +init=epsg:NNNN definition must get the same projection info as EPSG:NNNN, otherwise
+// for example the interrupt geometry of the projection is not generated
+
+void init_epsg()
+{
+  Fmi::SpatialReference init("+init=epsg:3832");  // Mercator with lon_0=150
+  Fmi::SpatialReference epsg("EPSG:3832");
+
+  const auto proj = init.projInfo().getString("proj");
+  if (!proj)
+    TEST_FAILED("+init=epsg:3832 should have proj setting in its ProjInfo");
+  if (proj != epsg.projInfo().getString("proj"))
+    TEST_FAILED("+init=epsg:3832 should have the same proj setting as EPSG:3832, got " + *proj);
+
+  const auto lon_0 = init.projInfo().getDouble("lon_0");
+  if (!lon_0 || *lon_0 != 150)
+    TEST_FAILED("+init=epsg:3832 should have lon_0=150");
+
+  const auto init_interrupt = Fmi::interruptGeometry(init);
+  const auto epsg_interrupt = Fmi::interruptGeometry(epsg);
+  if (epsg_interrupt.empty())
+    TEST_FAILED("EPSG:3832 should have an interrupt geometry at the antimeridian of lon_0=150");
+  if (init_interrupt.empty())
+    TEST_FAILED("+init=epsg:3832 should have an interrupt geometry like EPSG:3832");
+  if (init_interrupt.cuts.size() != epsg_interrupt.cuts.size() ||
+      init_interrupt.shapeCuts.size() != epsg_interrupt.shapeCuts.size())
+    TEST_FAILED("+init=epsg:3832 should have the same interrupt geometry as EPSG:3832");
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -210,6 +243,7 @@ class tests : public tframe::tests
     TEST(getepsg_parallel);
     TEST(getepsg_parallel_cold);
     TEST(fmi_datum);
+    TEST(init_epsg);
   }
 
 };  // class tests
