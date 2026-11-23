@@ -252,6 +252,11 @@ void set_attribute_filter(OGRLayer& layer,
       throw std::runtime_error("Failed to set filter '" + *theWhereClause + "' on '" + theName +
                                "'" + Fmi::gdalErrorSuffix());
   }
+  else
+  {
+    // The layer is owned by the connection and remembers the filter of the previous read
+    layer.SetAttributeFilter(nullptr);
+  }
 }
 
 // The next feature of the layer, or an empty pointer at the end

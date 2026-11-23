@@ -121,6 +121,37 @@ void null_attributes()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+void where_clause_is_not_remembered()
+{
+  auto ds = memory_dataset();
+
+  auto filtered = Fmi::PostGIS::read(nullptr, ds, "t", std::string("id=1"));
+  auto n = filtered->toGeometryCollection()->getNumGeometries();
+  if (n != 1)
+    TEST_FAILED("Expected 1 geometry with where clause id=1, got " + std::to_string(n));
+
+  // The layer is owned by the connection, the filter must not apply to the next read
+
+  auto all = Fmi::PostGIS::read(nullptr, ds, "t");
+  n = all->toGeometryCollection()->getNumGeometries();
+  if (n != 2)
+    TEST_FAILED("Expected 2 geometries without a where clause, got " + std::to_string(n));
+
+  auto features = Fmi::PostGIS::read(nullptr, ds, "t", std::set<std::string>{"id"}, "id=2");
+  if (features.size() != 1)
+    TEST_FAILED("Expected 1 feature with where clause id=2, got " +
+                std::to_string(features.size()));
+
+  features = Fmi::PostGIS::read(nullptr, ds, "t", std::set<std::string>{"id"});
+  if (features.size() != 2)
+    TEST_FAILED("Expected 2 features without a where clause, got " +
+                std::to_string(features.size()));
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -130,6 +161,7 @@ class tests : public tframe::tests
   void test()
   {
     TEST(null_attributes);
+    TEST(where_clause_is_not_remembered);
   }
 
 };  // class tests
