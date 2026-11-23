@@ -1081,11 +1081,7 @@ bool Shape_sphere::connectPoints_cw(OGRLinearRing& ring,
     double angleDiff = 0;
     angleDiff = -angleDistance_cw(angle1, angle2);
 
-    if (angleDiff > PI && angle1 < angle2)
-      angleDiff = PI2 - angleDiff;
-
-    if (angleDiff < -PI)
-      angleDiff = PI2 + angleDiff;
+    // The arc may be longer than half a circle, only the direction is fixed
 
     double xx = 0;
     double yy = 0;
@@ -1154,11 +1150,7 @@ bool Shape_sphere::connectPoints_ccw(OGRLinearRing& ring,
     angleDiff = angleDistance_ccw(angle1, angle2);
     // printf("ANGLEDIFF %f %f = %f\n",angle1, angle2,angleDiff);
 
-    if (angleDiff > PI && angle2 < angle1)
-      angleDiff = PI2 - angleDiff;
-
-    if (angleDiff < -PI)
-      angleDiff = PI2 + angleDiff;
+    // The arc may be longer than half a circle, only the direction is fixed
 
     // printf("** ANGLEDIFF %f %f = %f\n",angle1, angle2,angleDiff);
 

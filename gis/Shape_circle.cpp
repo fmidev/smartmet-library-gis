@@ -925,13 +925,9 @@ bool Shape_circle::connectPoints_cw(OGRLinearRing &ring,
     double angleDiff = 0;
     angleDiff = -angleDistance_cw(angle1, angle2);
 
-    if (angleDiff > PI)
-      angleDiff = PI2 - angleDiff;
-
-    if (angleDiff < -PI)
-      angleDiff = PI2 + angleDiff;
-
-    if (fabs(angleDiff) > itsBorderStep)
+    // The arc may be longer than half a circle, only the direction is fixed. Points which are
+    // practically the same are not connected the long way around.
+    if (std::min(fabs(angleDiff), PI2 - fabs(angleDiff)) > itsBorderStep)
     {
       double xx = 0;
       double yy = 0;
@@ -983,13 +979,9 @@ bool Shape_circle::connectPoints_ccw(OGRLinearRing &ring,
     double angleDiff = 0;
     angleDiff = angleDistance_ccw(angle1, angle2);
 
-    if (angleDiff > PI)
-      angleDiff = PI2 - angleDiff;
-
-    if (angleDiff < -PI)
-      angleDiff = PI2 + angleDiff;
-
-    if (fabs(angleDiff) > itsBorderStep)
+    // The arc may be longer than half a circle, only the direction is fixed. Points which are
+    // practically the same are not connected the long way around.
+    if (std::min(fabs(angleDiff), PI2 - fabs(angleDiff)) > itsBorderStep)
     {
       double xx = 0;
       double yy = 0;
