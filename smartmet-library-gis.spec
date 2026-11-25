@@ -153,8 +153,7 @@ FMI GIS library static library
 - Rectangle clipping: a hole touching the box at a single point no longer replaces the result,
   and a polygon touching the box at a single point is no longer wrapped around the box
 - Rectangle cutting: collapsed slivers with less than 4 points are discarded
-- Added OGR::isClockwise, a robust signed area based orientation test. OGRLinearRing::isClockwise
-  fails for needle-like spikes at the lowest vertex, which caused wrong winding normalization
+- Added OGR::isClockwise, a robust signed area based orientation test. OGRLinearRing::isClockwise fails for needle-like spikes at the lowest vertex, which caused wrong winding normalization
 
 * Fri Nov 13 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.13-1.fmi
 - Include cleanup: headers include what they use and prefer forward declarations,
