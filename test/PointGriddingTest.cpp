@@ -382,6 +382,25 @@ TEST(PointGridding, BackgroundBlendAndMissingValues)
   }
 }
 
+TEST(PointGridding, StationsWhereTheBackgroundIsMissingAreUsed)
+{
+  BackgroundCase c;
+  c.addStations([](double x, double, double) { return 5.0 + x / 100e3; });
+  c.stations.push_back(Station{550e3, 200e3, 0, 25.0});  // where the background is missing
+  const Terrain terrain(c.grid, c.dem);
+  Field value(c.grid, 3.0);
+  for (std::size_t j = 0; j < c.grid.ny; j++)
+    for (std::size_t i = 100; i < c.grid.nx; i++)
+      value(i, j) = std::nan("");
+  const Background bg{value, Field(c.grid, 0.0)};
+
+  const Analysis corrected(terrain, c.stations, bg, background_options(1.0));
+  const Analysis plain(terrain, c.stations, background_options(1.0));
+
+  EXPECT_EQ(corrected.status().back(), StationStatus::Used);
+  EXPECT_DOUBLE_EQ(corrected.grid()(110, 40), plain.grid()(110, 40));
+}
+
 TEST(PointGridding, BackgroundMustBeOnTheTerrainGrid)
 {
   BackgroundCase c;

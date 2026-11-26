@@ -1887,6 +1887,15 @@ class Analysis::Impl
     plain.hm.clear();
     plain.base.clear();
     plain = plain.subset(keep);
+    for (std::size_t s = 0; s < itsPlainOnly.size(); s++)
+    {
+      plain.x.push_back(itsPlainOnly.x[s]);
+      plain.y.push_back(itsPlainOnly.y[s]);
+      plain.h.push_back(itsPlainOnly.h[s]);
+      plain.z.push_back(itsPlainOnly.z[s]);
+      plain.smooth.push_back(itsPlainOnly.smooth[s]);
+      plain.index.push_back(itsPlainOnly.index[s]);
+    }
     itsPlain = std::make_unique<Model>(itsTerrain, itsOptions, plain, true, itsOptions.threads);
 
     // Station equivalents S within the local scale: the analysis of the observations alone
@@ -1918,8 +1927,7 @@ class Analysis::Impl
         hm = itsBackground->elevation.sample(s.x, s.y);
         base = background_at(s.x, s.y, s.elevation, hm);
       }
-      if (!grid.contains(s.x, s.y) || !std::isfinite(s.value) || !std::isfinite(s.elevation) ||
-          !std::isfinite(base))
+      if (!grid.contains(s.x, s.y) || !std::isfinite(s.value) || !std::isfinite(s.elevation))
       {
         itsStatus[i] = StationStatus::Outside;
         continue;
@@ -1930,6 +1938,17 @@ class Analysis::Impl
         continue;
       }
       const double value = itsLimits.value(s.value);
+      if (!std::isfinite(base))
+      {
+        // Where the background is missing the station is used by the plain analysis only
+        itsPlainOnly.x.push_back(s.x);
+        itsPlainOnly.y.push_back(s.y);
+        itsPlainOnly.h.push_back(s.elevation);
+        itsPlainOnly.z.push_back(value);
+        itsPlainOnly.smooth.push_back(itsTerrain.smoothElevation().sample(s.x, s.y));
+        itsPlainOnly.index.push_back(i);
+        continue;
+      }
       obs.x.push_back(s.x);
       obs.y.push_back(s.y);
       obs.h.push_back(s.elevation);
@@ -2073,6 +2092,7 @@ class Analysis::Impl
   std::vector<StationStatus> itsStatus;
   std::unique_ptr<Model> itsModel;
   std::unique_ptr<Model> itsPlain;
+  Obs itsPlainOnly;  // stations where the background is missing, for the plain analysis only
 };
 
 Analysis::Analysis(const Terrain& terrain,
