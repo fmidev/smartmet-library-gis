@@ -5,6 +5,7 @@
 #include "GeometryProjector.h"
 #include "SpatialReference.h"
 #include <fmt/format.h>
+#include <macgyver/Cancellation.h>
 #include <macgyver/DateTime.h>
 #include <algorithm>
 #include <cmath>
@@ -338,7 +339,9 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
 
   set_attribute_filter(*layer, theWhereClause, theName);
 
+  // Owned from the start, since reprojection and the cancellation checks may throw
   auto* out = new OGRGeometryCollection;  // NOLINT
+  OGRGeometryPtr ret(out, [](OGRGeometry* g) { OGRGeometryFactory::destroyGeometry(g); });
 
   std::shared_ptr<OGRFeature> feature;
   std::size_t geometries = 0;
@@ -352,6 +355,8 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
     layer->ResetReading();
     while ((feature = next_feature(*layer)))
     {
+      Fmi::check_cancelled();
+
       // owned by feature
       OGRGeometry* geometry = feature->GetGeometryRef();
       if (geometry != nullptr)
@@ -381,6 +386,9 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
     layer->ResetReading();
     while ((feature = next_feature(*layer)))
     {
+      // Reprojecting a feature may take long (clipping and cutting large polygons)
+      Fmi::check_cancelled();
+
       const auto* defn = feature->GetDefnRef();
       int fieldIndex = defn->GetFieldIndex("iso_a2");
       bool hasfield = (fieldIndex >= 0 && feature->IsFieldSetAndNotNull(fieldIndex));
@@ -395,9 +403,6 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
             *out, transformation.transformGeometry(*geometry, projector), geometries, dropped);
     }
   }
-
-  // The checks below throw, so ownership of 'out' must be settled first
-  OGRGeometryPtr ret(out, [](OGRGeometry* g) { OGRGeometryFactory::destroyGeometry(g); });
 
   checkReadErrors(theName);
   checkDroppedGeometries(theName, geometries, dropped);
@@ -548,6 +553,8 @@ Features read(const Fmi::SpatialReference* theSR,
   layer->ResetReading();
   while ((feature = next_feature(*layer)))
   {
+    Fmi::check_cancelled();
+
     FeaturePtr ret_item(new Feature);
     // owned by feature
     OGRGeometry* geometry = feature->GetGeometryRef();
