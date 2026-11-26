@@ -561,6 +561,9 @@ OGRGeometry* apply_filter(const OGRGeometry* geom, LineFilter& filter, uint iter
         return apply_filter(dynamic_cast<const OGRMultiPolygon*>(geom), filter, iterations);
       case wkbGeometryCollection:
         return apply_filter(dynamic_cast<const OGRGeometryCollection*>(geom), filter, iterations);
+      case wkbPoint:
+      case wkbMultiPoint:
+        return geom->clone();  // nothing to smooth
       default:
         throw Fmi::Exception::Trace(
             BCP, "Encountered an unknown geometry component while filtering an isoline/isoband");

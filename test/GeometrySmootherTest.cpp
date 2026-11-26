@@ -147,6 +147,41 @@ void taubin()
   TEST_PASSED();
 }
 
+// Points, which GeometryBuilder produces from clipped lines, are kept as they are
+void points()
+{
+  const char* inputs[] = {"GEOMETRYCOLLECTION (POINT (5 5),LINESTRING (0 0,10 0,10 10))",
+                          "POINT (5 5)",
+                          "MULTIPOINT (5 5,6 6)"};
+  for (const auto* wkt : inputs)
+  {
+    OGRGeometry* input = nullptr;
+    OGRGeometryFactory::createFromWkt(wkt, nullptr, &input);
+    std::vector<OGRGeometryPtr> geoms = {OGRGeometryPtr(input)};
+
+    GeometrySmoother smoother;
+    smoother.type(GeometrySmoother::Type::Average);
+    smoother.radius(0.5);
+    smoother.iterations(1);
+    try
+    {
+      smoother.apply(geoms, false);
+    }
+    catch (...)
+    {
+      TEST_FAILED(std::string("Smoothing threw for ") + wkt);
+    }
+
+    char* tmp = nullptr;
+    geoms[0]->exportToWkt(&tmp);
+    const std::string ret = tmp;
+    CPLFree(tmp);
+    if (ret != wkt)
+      TEST_FAILED(std::string("Expected ") + wkt + ", got " + ret);
+  }
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -157,6 +192,7 @@ class tests : public tframe::tests
   {
     TEST(apply);
     TEST(taubin);
+    TEST(points);
   }
 
 };  // class tests
