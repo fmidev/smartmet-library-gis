@@ -1651,8 +1651,9 @@ Grid Grid::coarsen(std::size_t factor) const
     throw Fmi::Exception(BCP, "Grid coarsening factor must be positive");
   Grid g = *this;
   g.dx = dx * static_cast<double>(factor);
-  g.nx = nx / factor;
-  g.ny = ny / factor;
+  // Round up so that the coarse grid covers the edge strip left over by the division
+  g.nx = (nx + factor - 1) / factor;
+  g.ny = (ny + factor - 1) / factor;
   if (g.nx < 2 || g.ny < 2)
     throw Fmi::Exception(BCP, "Grid too small to be coarsened")
         .addParameter("factor", std::to_string(factor));

@@ -192,6 +192,25 @@ TEST(PointGridding, StationsOutsideTheGridAreIgnored)
   EXPECT_NEAR(analysis.predict(100e3, 100e3, 0), 1.0, 1e-9);
 }
 
+TEST(PointGridding, StationsInTheCoarseGridEdgeStripAreUsed)
+{
+  // 103 cells do not divide by the coarsening factor 4: the last 3 cells form an edge strip
+  const Grid grid{0, 0, 1000, 103, 103};
+  const Terrain terrain(grid, std::vector<double>(grid.size(), 0.0));
+  const std::vector<Station> stations{{20e3, 50e3, 0, 0.0}, {102.5e3, 50e3, 0, 10.0}};
+  Options options;
+  options.coarsen = 4;
+  options.qc = false;
+  options.predictors.clear();
+  options.bilateralSigmaH.reset();
+  options.residuals = Residuals::Barnes;
+  options.damping = 0;
+  const Analysis analysis(terrain, stations, options);
+  ASSERT_EQ(analysis.status().size(), 2U);
+  EXPECT_EQ(analysis.status()[1], StationStatus::Used);
+  EXPECT_GT(analysis.predict(102.5e3, 50e3, 0), 5.0);
+}
+
 TEST(PointGridding, MatchesPrototype)
 {
   const auto& terrain = reference_terrain();
