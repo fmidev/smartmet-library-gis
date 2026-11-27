@@ -79,6 +79,15 @@ struct Piece
   double end_dx = 0;
   double end_dy = 0;
   bool free_start = false;  // started at the first vertex of the ring, not on the boundary
+  int ring = 0;             // the ring of the polygon
+};
+
+// The points of a connected ring which come from one ring of the polygon
+struct Span
+{
+  int ring;
+  std::size_t begin;
+  std::size_t end;
 };
 
 enum class RingStatus
@@ -272,6 +281,12 @@ class PieceBuilder
         first.start_dx = itsPiece.start_dx;
         first.start_dy = itsPiece.start_dy;
         first.free_start = false;
+
+        // RectClipper joined the first part to the last one. Keeping the same order of the
+        // parts keeps the order of the polygons in the result.
+        std::rotate(itsPieces.begin() + static_cast<std::ptrdiff_t>(itsFirst),
+                    itsPieces.begin() + static_cast<std::ptrdiff_t>(itsFirst) + 1,
+                    itsPieces.end());
       }
     }
 
@@ -391,25 +406,28 @@ void cut_segment(const Rect& r, const OGRRawPoint& p, const OGRRawPoint& q, Piec
 
 Points ring_points(const OGRLinearRing& ring, bool clockwise)
 {
-  Points pts;
   const int n = ring.getNumPoints();
-  pts.reserve(n + 1);
-  const bool reversed = (OGR::isClockwise(ring) != clockwise);
-  for (int i = 0; i < n; i++)
-  {
-    const int j = (reversed ? n - 1 - i : i);
-    const OGRRawPoint p(ring.getX(j), ring.getY(j));
-    if (pts.empty() || !same(pts.back(), p))
-      pts.push_back(p);
-  }
-  if (!pts.empty() && !same(pts.front(), pts.back()))
+  Points pts(n);
+  if (n == 0)
+    return pts;
+
+  ring.getPoints(pts.data());
+  if (OGR::isClockwise(ring) != clockwise)
+    std::reverse(pts.begin(), pts.end());
+  pts.erase(std::unique(pts.begin(), pts.end(), same), pts.end());
+  if (!same(pts.front(), pts.back()))
     pts.push_back(pts.front());
   return pts;
 }
 
-RingStatus make_pieces(
-    const Points& pts, const Rect& r, bool keep_inside, std::vector<Piece>& pieces, Points& whole)
+RingStatus make_pieces(const Points& pts,
+                       int ring,
+                       const Rect& r,
+                       bool keep_inside,
+                       std::vector<Piece>& pieces,
+                       Points& whole)
 {
+  const auto first = pieces.size();
   PieceBuilder builder(pieces);
   for (std::size_t i = 1; i < pts.size(); i++)
   {
@@ -418,7 +436,10 @@ RingStatus make_pieces(
     else
       cut_segment(r, pts[i - 1], pts[i], builder);
   }
-  return builder.finish(whole);
+  const auto status = builder.finish(whole);
+  for (auto i = first; i < pieces.size(); i++)
+    pieces[i].ring = ring;
+  return status;
 }
 
 // ----------------------------------------------------------------------
@@ -586,10 +607,15 @@ bool center_inside(const Points& pts, const Rect& r)
 
 using RingPtr = std::unique_ptr<OGRLinearRing>;
 
+bool less_point(const OGRRawPoint& a, const OGRRawPoint& b)
+{
+  return (a.x != b.x ? a.x < b.x : a.y < b.y);
+}
+
 // The rings found: exteriors are counter-clockwise and holes clockwise
 struct Rings
 {
-  void add(const Points& pts)
+  void add(Points pts)
   {
     if (pts.size() < 4)
       return;
@@ -597,9 +623,17 @@ struct Rings
     if (area == 0)
       return;
 
+    // Start from the smallest point in lexicographic order like OGR::normalize does to keep
+    // the results stable
+    const auto smallest = std::min_element(pts.begin(), pts.end() - 1, less_point);
+    if (smallest != pts.begin())
+    {
+      std::rotate(pts.begin(), smallest, pts.end() - 1);
+      pts.back() = pts.front();
+    }
+
     RingPtr ring(new OGRLinearRing);
     ring->setPoints(static_cast<int>(pts.size()), pts.data());
-    OGR::normalize(*ring);
     if (area > 0)
       exteriors.push_back(std::move(ring));
     else
@@ -621,23 +655,95 @@ struct Rings
  */
 // ----------------------------------------------------------------------
 
-bool less_point(const OGRRawPoint& a, const OGRRawPoint& b)
+// The rings of a valid polygon do not touch themselves, hence a point can be repeated only on
+// the boundary of the rectangle or where different rings of the polygon touch each other.
+// Only the points in the envelopes of the other rings need to be examined for the latter.
+
+bool has_repeated_points(const Points& pts, const std::vector<Span>& spans, const Rect& r)
 {
-  return (a.x != b.x ? a.x < b.x : a.y < b.y);
+  Points candidates;
+  for (std::size_t i = 0; i + 1 < pts.size(); i++)
+    if (!strictly_inside(r, pts[i]) && !outside(r, pts[i]))
+      candidates.push_back(pts[i]);
+
+  std::vector<std::pair<int, Rect>> envelopes;
+  for (const auto& span : spans)
+  {
+    auto pos =
+        std::find_if(envelopes.begin(),
+                     envelopes.end(),
+                     [&span](const std::pair<int, Rect>& env) { return env.first == span.ring; });
+    if (pos == envelopes.end())
+    {
+      const auto& p = pts[span.begin];
+      envelopes.emplace_back(span.ring, Rect{p.x, p.y, p.x, p.y});
+      pos = envelopes.end() - 1;
+    }
+    auto& env = pos->second;
+    for (auto i = span.begin; i < span.end; i++)
+    {
+      env.xmin = std::min(env.xmin, pts[i].x);
+      env.xmax = std::max(env.xmax, pts[i].x);
+      env.ymin = std::min(env.ymin, pts[i].y);
+      env.ymax = std::max(env.ymax, pts[i].y);
+    }
+  }
+
+  if (envelopes.size() > 1)
+  {
+    const bool all = (envelopes.size() > 8);
+    for (const auto& span : spans)
+      for (auto i = span.begin; i < span.end && i + 1 < pts.size(); i++)
+      {
+        const auto& p = pts[i];
+        if (!strictly_inside(r, p) && !outside(r, p))
+          continue;  // already a candidate
+        bool candidate = all;
+        for (std::size_t j = 0; !candidate && j < envelopes.size(); j++)
+          candidate = (envelopes[j].first != span.ring && !outside(envelopes[j].second, p));
+        if (candidate)
+          candidates.push_back(p);
+      }
+  }
+
+  std::sort(candidates.begin(), candidates.end(), less_point);
+  return std::adjacent_find(candidates.begin(), candidates.end(), same) != candidates.end();
 }
 
-void add_connected_ring(const Points& pts, Rings& rings)
+void add_connected_ring(const Points& pts,
+                        const std::vector<Span>& spans,
+                        const Rect& r,
+                        Rings& rings)
 {
   // Quick exit for the common case of no repeated points
-  Points sorted(pts.begin(), pts.end() - 1);
-  std::sort(sorted.begin(), sorted.end(), less_point);
-  if (std::adjacent_find(sorted.begin(), sorted.end(), same) == sorted.end())
+  if (!has_repeated_points(pts, spans, r))
   {
     rings.add(pts);
     return;
   }
 
+  // A point where the ring is split may be left as a needless vertex in the middle of a new
+  // edge along the boundary of the rectangle
+  const auto needless = [&r](const OGRRawPoint& a, const OGRRawPoint& b, const OGRRawPoint& c)
+  {
+    return (a.x == b.x && b.x == c.x && (b.x == r.xmin || b.x == r.xmax)) ||
+           (a.y == b.y && b.y == c.y && (b.y == r.ymin || b.y == r.ymax));
+  };
+
+  // Add a closed loop whose first point is a split point
+  const auto add_loop = [&rings, &needless](Points& loop)
+  {
+    const auto n = loop.size();
+    if (n > 4 && needless(loop[n - 2], loop[0], loop[1]))
+    {
+      loop.erase(loop.begin());
+      loop.back() = loop.front();
+    }
+    rings.add(loop);
+  };
+
   Points stack;
+  Points splits;
   std::map<std::pair<double, double>, std::size_t> seen;  // the points in the stack
 
   for (std::size_t i = 0; i + 1 < pts.size(); i++)
@@ -656,16 +762,33 @@ void add_connected_ring(const Points& pts, Rings& rings)
     const std::size_t first = pos->second;
     Points loop(stack.begin() + static_cast<std::ptrdiff_t>(first), stack.end());
     loop.push_back(p);
-    rings.add(loop);
+    add_loop(loop);
 
     for (std::size_t j = first + 1; j < stack.size(); j++)
       seen.erase(std::make_pair(stack[j].x, stack[j].y));
     stack.resize(first + 1);
+    splits.push_back(p);
   }
 
-  if (!stack.empty())
-    stack.push_back(stack.front());
-  rings.add(stack);
+  if (stack.empty())
+    return;
+
+  // Remove the needless split points from what is left
+  Points rest;
+  const auto n = stack.size();
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const auto& p = stack[i];
+    const bool split =
+        std::find_if(splits.begin(),
+                     splits.end(),
+                     [&p](const OGRRawPoint& q) { return same(p, q); }) != splits.end();
+    if (n > 3 && split && needless(stack[(i + n - 1) % n], p, stack[(i + 1) % n]))
+      continue;
+    rest.push_back(p);
+  }
+  rest.push_back(rest.front());
+  rings.add(rest);
 }
 
 Points box_points(const Rect& r, bool ccw, double max_length)
@@ -743,18 +866,21 @@ void connect(std::vector<Piece>& pieces, const Rect& r, bool ccw, double max_len
       continue;
 
     Points pts;
+    std::vector<Span> spans;
     std::size_t current = i;
     while (true)
     {
       used[current] = true;
-      const auto& piece = pieces[current];
+      auto& piece = pieces[current];
+      const auto count = piece.pts.size();
       if (pts.empty())
-        pts = piece.pts;
+        pts = std::move(piece.pts);
       else
       {
         add_boundary_point(pts, piece.pts.front(), max_length);
         pts.insert(pts.end(), piece.pts.begin() + 1, piece.pts.end());
       }
+      spans.push_back({piece.ring, pts.size() - count, pts.size()});
 
       const std::size_t j = next[current];
       if (j == n)
@@ -781,7 +907,7 @@ void connect(std::vector<Piece>& pieces, const Rect& r, bool ccw, double max_len
     if (!same(pts.front(), pts.back()))
       pts.push_back(pts.front());
 
-    add_connected_ring(pts, rings);
+    add_connected_ring(pts, spans, r, rings);
   }
 }
 
@@ -891,7 +1017,7 @@ void RectPolygonClipper::clip(const OGRPolygon& thePolygon,
     Rings rings;
     Points whole;
 
-    const auto status = make_pieces(exterior, r, keep_inside, pieces, whole);
+    const auto status = make_pieces(exterior, 0, r, keep_inside, pieces, whole);
     const bool exterior_parts = (status == RingStatus::Parts);
 
     if (!exterior_parts)
@@ -911,7 +1037,6 @@ void RectPolygonClipper::clip(const OGRPolygon& thePolygon,
           theBuilder.add(thePolygon.clone());
           return;
         }
-        rings.add(exterior);
       }
     }
 
@@ -923,7 +1048,7 @@ void RectPolygonClipper::clip(const OGRPolygon& thePolygon,
       if (hole.size() < 4)
         continue;
 
-      const auto holestatus = make_pieces(hole, r, keep_inside, pieces, whole);
+      const auto holestatus = make_pieces(hole, i + 1, r, keep_inside, pieces, whole);
 
       if (holestatus == RingStatus::Whole)
       {
@@ -944,6 +1069,10 @@ void RectPolygonClipper::clip(const OGRPolygon& thePolygon,
           return;
       }
     }
+
+    // The exterior was not cut
+    if (!keep_inside && !exterior_parts)
+      rings.add(exterior);
 
     for (const auto& hole : kept_holes)
       rings.add(hole);

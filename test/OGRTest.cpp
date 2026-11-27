@@ -1701,6 +1701,21 @@ void polycut_shape_rect_randomized()
   TEST_PASSED();
 }
 
+// The same for a Box
+void polyclip_lattice_randomized()
+{
+  RandomLattice::run(true, false);
+  RandomLattice::run(true, false, 2.5);
+  TEST_PASSED();
+}
+
+void polycut_lattice_randomized()
+{
+  RandomLattice::run(false, false);
+  RandomLattice::run(false, false, 2.5);
+  TEST_PASSED();
+}
+
 // The new edges along the rectangle are split by the maximum segment length
 void polyclip_shape_rect_randomized_segmented()
 {
@@ -1746,11 +1761,12 @@ void polycut_shape_rect_segmented()
 // Holes and polygons which cover corners of the rectangle or pass through them. The areas are
 // those of OGRGeometry::Difference and OGRGeometry::Intersection with the rectangle as an
 // ordinary polygon (the general GEOS overlay, not the GEOS rectangle clipper).
-void polycut_shape_rect_corners()
+void polycut_corners(bool use_shape)
 {
   using namespace Fmi;
 
   Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(0, 0, 10, 10);
+  Fmi::Box box(0, 0, 10, 10, 10, 10);
 
   OGRPolygon rect;
   {
@@ -1810,8 +1826,11 @@ void polycut_shape_rect_corners()
 
     for (int clip = 0; clip < 2; clip++)
     {
-      std::unique_ptr<OGRGeometry> out(clip != 0 ? OGR::polyclip(*in, shape)
-                                                 : OGR::polycut(*in, shape));
+      std::unique_ptr<OGRGeometry> out;
+      if (use_shape)
+        out.reset(clip != 0 ? OGR::polyclip(*in, shape) : OGR::polycut(*in, shape));
+      else
+        out.reset(clip != 0 ? OGR::polyclip(*in, box) : OGR::polycut(*in, box));
       const double expected = (clip != 0 ? test.clip : test.cut);
       const double area = RandomSlivers::area(*out);
       const char* name = (clip != 0 ? "polyclip " : "polycut ");
@@ -1822,6 +1841,17 @@ void polycut_shape_rect_corners()
         TEST_FAILED(std::string(name) + test.wkt + ": invalid result " + OGR::exportToWkt(*out));
     }
   }
+}
+
+void polycut_shape_rect_corners()
+{
+  polycut_corners(true);
+  TEST_PASSED();
+}
+
+void polycut_box_corners()
+{
+  polycut_corners(false);
   TEST_PASSED();
 }
 
@@ -3394,6 +3424,9 @@ class tests : public tframe::tests
     TEST(polycut_shape_rect_touching_hole);
     TEST(polycut_shape_rect_touching_corner_and_edge);
     TEST(polycut_shape_rect_corners);
+    TEST(polycut_box_corners);
+    TEST(polyclip_lattice_randomized);
+    TEST(polycut_lattice_randomized);
     TEST(polyclip_shape_rect_randomized);
     TEST(polycut_shape_rect_randomized);
     TEST(polyclip_shape_rect_randomized_segmented);

@@ -112,6 +112,7 @@
 #include "GeometryBuilder.h"
 #include "OGR.h"
 #include "RectClipper.h"
+#include "RectPolygonClipper.h"
 #include <macgyver/Exception.h>
 #include <ogr_geometry.h>
 #include <string>
@@ -131,17 +132,6 @@ namespace
 bool all_not_inside(int position)
 {
   return ((position & Box::Inside) == 0);
-}
-
-// ----------------------------------------------------------------------
-/*!
- * \brief Test if all positions were on the edges or inside the box
- */
-// ----------------------------------------------------------------------
-
-bool all_not_outside(int position)
-{
-  return ((position & Box::Outside) == 0);
 }
 
 // ----------------------------------------------------------------------
@@ -1122,102 +1112,6 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
 
 // ----------------------------------------------------------------------
 /*!
- * \brief Handle an exterior with no vertices inside the box when clipping to polygons
- *
- * Returns false if the result is complete.
- */
-// ----------------------------------------------------------------------
-
-bool polygons_exterior_not_inside(const OGRPolygon *theGeom,
-                                  GeometryBuilder &theBuilder,
-                                  const Box &theBox,
-                                  RectClipper &rect,
-                                  bool keep_inside)
-{
-  // std::cerr << "all_not_inside true\n";
-
-  // CLIP:
-  // -if box inside exterior, box becomes part of new exterior ; ADD_BOX
-  // -if box outside exterior, return empty result
-  // CUT:
-  // - if box inside exterior, box becomes part of new holes ; ADD_BOX
-  // - if box outside exterior, return input as is
-
-  const auto *exterior = theGeom->getExteriorRing();
-  if (exterior == nullptr)
-    return false;
-  bool box_inside = box_inside_ring(theBox, *exterior);
-
-  if (keep_inside)
-  {
-    if (!box_inside)
-    {
-      // std::cerr << "Returning\n";
-      return false;
-    }
-    rect.addBox();
-    return true;
-  }
-
-  if (!box_inside)
-  {
-    theBuilder.add(theGeom->clone());
-    // std::cerr << "Returning clone\n";
-    return false;
-  }
-  // box is inside exterior, must keep exterior
-  rect.addExterior(theGeom->getExteriorRing()->clone());
-  rect.addBox();
-  return true;
-}
-
-// ----------------------------------------------------------------------
-/*!
- * \brief Handle a hole of a polygon when clipping to polygons
- *
- * Returns false if the result is complete.
- */
-// ----------------------------------------------------------------------
-
-bool polygons_hole(const OGRPolygon *theGeom,
-                   const OGRLinearRing *hole,
-                   int holeposition,
-                   GeometryBuilder &theBuilder,
-                   const Box &theBox,
-                   RectClipper &rect,
-                   bool keep_inside)
-{
-  if (all_only_inside(holeposition))
-  {
-    if (keep_inside)
-      rect.addInterior(hole->clone());
-  }
-  else if (all_not_inside(holeposition))
-  {
-    bool box_inside_hole = box_inside_ring(theBox, *hole);
-
-    if (box_inside_hole)
-    {
-      // If the box clip is inside a hole the result is empty
-      // Otherwise we can keep the original input
-      if (!keep_inside)
-        theBuilder.add(theGeom->clone());
-      return false;
-    }
-
-    // Otherwise the hole is outside the box.
-    // If the hole has edge contact with the box, cut_rect already generated interior
-    // lines for it that will be connected along the box boundary. Adding the hole ring
-    // directly too would create duplicate rings.
-    bool has_edge_contact = (holeposition & (Box::Left | Box::Top | Box::Right | Box::Bottom)) != 0;
-    if (!keep_inside && !has_edge_contact)
-      rect.addInterior(hole->clone());
-  }
-  return true;
-}
-
-// ----------------------------------------------------------------------
-/*!
  * \brief Clip polygon, close clipped ones
  *
  * Note: If we enforce exterior to be CW and holes to be CCW
@@ -1239,82 +1133,17 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
     if (theGeom == nullptr || theGeom->IsEmpty() != 0)
       return;
 
-    // Clip the exterior first to see what's going on
+    // RectClipper connected the parts of the rings wrong when a hole passed through a corner
+    // of the box or went through the box without a vertex inside it
 
-    RectClipper rect(theBox, keep_inside);
-
-    // std::cerr << "do_rect\n";
-    auto position = do_rect(theGeom->getExteriorRing(), rect, theBox, keep_inside, true, true);
-
-    if (all_not_outside(position))
-    {
-      // std::cerr << "all_not_outside true\n";
-
-      // CLIP: - if all vertices inside box or on the edges, return input as is
-      // CUT:  - if all vertices inside box or on the edges, return empty result
-
-      if (keep_inside)
-      {
-        auto *poly = theGeom->clone();
-        OGR::normalize(*poly);
-        theBuilder.add(poly);
-      }
-      return;
-    }
-
-    // If clipping produced no lines and nothing is inside...
-    if (all_not_inside(position) && rect.empty() &&
-        !polygons_exterior_not_inside(theGeom, theBuilder, theBox, rect, keep_inside))
-      return;
-
-    // Clipping:
-    // If the exterior does not intersect the bounding box at all, it must
-    // be surrounding the bbox. The exterior is thus shrunk into the bbox.
-    // Any hole in it remains a hole, except when it intersects the bbox, in
-    // which case it becomes part of the exterior.
-
-    // Cutting: If the exterior does not intersect the bounding box at
-    // all, it must be surrounding the bbox. The exterior is thus kept
-    // as it is. The bbox becomes a hole. Any hole intersecting the hole
-    // is unioned with it.
-
-    // Force exterior to be counter clockwise
-    // if (ext_clockwise) rect.reverseLines();
-    // Must do this to make sure all end points are on the edges
-    // rect.reconnect();
-
-    // Clipping:
-    // Handle the holes now:
-    // - Clipped ones become part of the exterior
-    // - Intact ones become holes in new polygons formed by exterior rect
-    //   if they are completely inside the clipping box, otherwise they
-    //   must be completely outside the clipping box
-    // However, if we find a hole surrounding the clipping box, there is
-    // no output at all.
-
-    // Cutting:
-    // Handle the holes now:
-    // - Clipped ones are merged with the bbox hole
-    // - Intact ones are retained as is
-    // - If there are no merges, bbox becomes a new hole
-
-    // std::cerr << "Processing holes\n";
-
-    for (int i = 0, n = theGeom->getNumInteriorRings(); i < n; ++i)
-    {
-      const auto *hole = theGeom->getInteriorRing(i);
-
-      auto holeposition = do_rect(hole, rect, theBox, keep_inside, false, true);
-
-      if (!polygons_hole(theGeom, hole, holeposition, theBuilder, theBox, rect, keep_inside))
-        return;
-    }
-
-    // std::cerr << "Calling reconnect\n";
-    rect.reconnect();  // trivial reconnect of endpoints
-    // std::cerr << "Calling reconnectWithBox\n";
-    rect.reconnectWithBox(max_length);  // reconnect along box boundaries
-    rect.release(theBuilder);
+    RectPolygonClipper::clip(*theGeom,
+                             theBuilder,
+                             theBox.xmin(),
+                             theBox.ymin(),
+                             theBox.xmax(),
+                             theBox.ymax(),
+                             max_length,
+                             keep_inside);
   }
   catch (...)
   {
