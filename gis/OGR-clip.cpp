@@ -67,7 +67,7 @@
 #include "EdgeIntersection.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
-#include "RectClipper.h"
+#include "ClipBuilder.h"
 #include "RectPolygonClipper.h"
 #include <macgyver/Exception.h>
 #include <ogr_geometry.h>
@@ -303,7 +303,7 @@ OGRLineString* line_to_entry(const RectLineState& st)
 }
 
 // Terminate the clipped line at the point where it exits the rectangle
-void clip_rect_exit(RectLineState& st, RectClipper& theRect, const Box& theBox)
+void clip_rect_exit(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   // Clip the outside point to edges
   clip_to_edges(st.x, st.y, st.g.getX(st.i - 1), st.g.getY(st.i - 1), theBox);
@@ -322,7 +322,7 @@ void clip_rect_exit(RectLineState& st, RectClipper& theRect, const Box& theBox)
 }
 
 // Clip the line starting from a point outside the rectangle, false if the line ended outside
-bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool clip_rect_outside(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   // Skip points as fast as possible until something has to be checked
   // in more detail.
@@ -406,7 +406,7 @@ bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBo
 }
 
 // Clip the line starting from a point inside the rectangle, true if the whole line is inside
-bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool clip_rect_inside(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   /*
    *  1. in-in
@@ -470,7 +470,7 @@ bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox
 }
 
 // Clip the line starting from a point on the edge of the rectangle, true if the processing is done
-bool clip_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool clip_rect_edge(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   /*
    *  4. edge-in
@@ -550,7 +550,7 @@ bool clip_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
  */
 // ----------------------------------------------------------------------
 
-int clip_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theBox)
+int clip_rect(const OGRLineString* theGeom, ClipBuilder& theRect, const Box& theBox)
 {
   try
   {
@@ -606,7 +606,7 @@ int clip_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& the
 }
 
 // Cut the line starting from a point outside the rectangle, false if the line ended outside
-bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool cut_rect_outside(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   // Skip points as fast as possible until something has to be checked
   // in more detail.
@@ -705,7 +705,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
 }
 
 // Cut the line starting from a point inside the rectangle, true if the whole line is inside
-bool cut_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool cut_rect_inside(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   /*
    *  1. in-in
@@ -747,7 +747,7 @@ bool cut_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox)
 }
 
 // Cut the line starting from a point on the edge of the rectangle, true if the processing is done
-bool cut_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
+bool cut_rect_edge(RectLineState& st, ClipBuilder& theRect, const Box& theBox)
 {
   /*
    *  4. edge-in
@@ -802,7 +802,7 @@ bool cut_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
  */
 // ----------------------------------------------------------------------
 
-int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theBox)
+int cut_rect(const OGRLineString* theGeom, ClipBuilder& theRect, const Box& theBox)
 {
   try
   {
@@ -872,7 +872,7 @@ int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theB
 // ----------------------------------------------------------------------
 
 int do_rect(const OGRLineString *theGeom,
-            RectClipper &theRect,
+            ClipBuilder &theRect,
             const Box &theBox,
             bool keep_inside)
 {
@@ -900,7 +900,7 @@ int do_rect(const OGRLineString *theGeom,
 bool linestrings_exterior_not_inside(const OGRPolygon *theGeom,
                                      GeometryBuilder &theBuilder,
                                      const Box &theBox,
-                                     RectClipper &rect,
+                                     ClipBuilder &rect,
                                      bool keep_inside)
 {
   // CLIP:
@@ -940,7 +940,7 @@ bool linestrings_hole(const OGRPolygon *theGeom,
                       int holeposition,
                       GeometryBuilder &theBuilder,
                       const Box &theBox,
-                      RectClipper &rect,
+                      ClipBuilder &rect,
                       bool keep_inside)
 {
   if (all_only_inside(holeposition))
@@ -986,7 +986,7 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
 
     // Clip the exterior first to see what's going on
 
-    RectClipper rect(keep_inside);
+    ClipBuilder rect(keep_inside);
 
     // If everything was in, just clone the original
 
@@ -1115,7 +1115,7 @@ void do_linestring(const OGRLineString *theGeom,
 
     // If everything was in, just clone the original when clipping
 
-    RectClipper rect(keep_inside);
+    ClipBuilder rect(keep_inside);
     auto position = do_rect(theGeom, rect, theBox, keep_inside);
 
     if (all_only_inside(position))

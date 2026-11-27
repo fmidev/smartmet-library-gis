@@ -2,7 +2,7 @@
 /*!
  * \brief Tools shared by the clippers which reconnect the parts of clipped lines and polygons
  *
- * For internal use by RectClipper and ShapeClipper.
+ * For internal use by ClipBuilder and ShapeClipper.
  */
 // ======================================================================
 

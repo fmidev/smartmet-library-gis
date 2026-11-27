@@ -630,7 +630,7 @@ TEST(AdditionalTests, SelfIntersecting_BowtiePolygon_DoesNotCrash)
   poly.addRing(&ring);
 
   // Self-intersecting (bowtie) polygons can trigger a "Stuck, discarding ring" exception
-  // inside the RectClipper. Catch it; the test contract is just "no segfault".
+  // inside the ClipBuilder. Catch it; the test contract is just "no segfault".
   std::unique_ptr<OGRGeometry> out;
   try
   {
@@ -775,7 +775,7 @@ TEST(AdditionalTests, Antimeridian_PolygonStraddlingDateline)
   ring.addPoint(170.0, -10.0);
   poly.addRing(&ring);
 
-  // Dateline-straddling polygons can produce "Stuck, discarding ring" inside RectClipper.
+  // Dateline-straddling polygons can produce "Stuck, discarding ring" inside ClipBuilder.
   // Catch any exception; the contract is just "no segfault".
   std::unique_ptr<OGRGeometry> out;
   try

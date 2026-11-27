@@ -100,7 +100,7 @@ its orientation after the projection.
 
 `lineclip` and `linecut`, also when they turn polygons into lines, use the Cohen-Sutherland
 style segment classification described at the top of `OGR-clip.cpp` (`Shape_rect.cpp` for
-shapes). The pieces are collected by `RectClipper` (`ShapeClipper` for shapes), which only
+shapes). The pieces are collected by `ClipBuilder` (`ShapeClipper` for shapes), which only
 joins the pieces whose end points match, for example the first and last piece of a ring which
 started inside the box. A line which goes into the box and straight back out (a spike) is kept,
 since it has a length. Pieces joined into a closed line with less than four points (a collapsed
@@ -466,7 +466,7 @@ Three classes connect the pieces left by clipping:
 | Class | Used for | What it does |
 |---|---|---|
 | `RectPolygonClipper` | `polyclip`/`polycut` with a `Box` or `Shape_rect`, `GeometryProjector` | Clips the rings itself and connects the parts along the rectangle boundary into valid polygons, see above |
-| `RectClipper` | `lineclip`/`linecut` with a `Box` | Collects the clipped lines and joins those whose end points match; a line closed this way becomes a ring. Does not walk the box edges |
+| `ClipBuilder` | `lineclip`/`linecut` with a `Box` | Collects the clipped lines and joins those whose end points match; a line closed this way becomes a ring. Does not walk the box edges |
 | `ShapeClipper` | everything with `Shape_circle` and `Shape_sphere`, `lineclip`/`linecut` with `Shape_rect` | Collects rings and open linestrings separately, joins lines whose end points match, and for polygons connects the lines along the circle with the methods of the shape |
 
 `GeometryBuilder` then assembles the output of each into the minimal output type. This is transparent to the caller but important to understand when debugging unexpected geometry types in output.

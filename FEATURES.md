@@ -69,7 +69,7 @@ Public operations:
 - **Shape overloads** of `lineclip` / `linecut` / `polyclip` /
   `polycut` — clip / cut with a `Shape` (rectangle, circle, sphere).
 - **`OGR-clip`**, **`OGR-shapeClip`** — implementation files.
-- **Internal classes**: `ShapeClipper`, `RectClipper`.
+- **Internal classes**: `ShapeClipper`, `ClipBuilder`.
 
 ## 4. Shape primitives
 

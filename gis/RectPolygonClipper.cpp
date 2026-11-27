@@ -282,7 +282,7 @@ class PieceBuilder
         first.start_dy = itsPiece.start_dy;
         first.free_start = false;
 
-        // RectClipper joined the first part to the last one. Keeping the same order of the
+        // ClipBuilder joined the first part to the last one. Keeping the same order of the
         // parts keeps the order of the polygons in the result.
         std::rotate(itsPieces.begin() + static_cast<std::ptrdiff_t>(itsFirst),
                     itsPieces.begin() + static_cast<std::ptrdiff_t>(itsFirst) + 1,

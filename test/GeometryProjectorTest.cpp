@@ -396,7 +396,7 @@ double totalArea(const OGRGeometry* g)
   return 0.0;
 }
 
-// Compute the bounding box that makes RectClipper's connectLines work correctly
+// Compute the bounding box that makes ClipBuilder's connectLines work correctly
 // for global projections.
 //
 // How jump detection produces run endpoints:
@@ -1649,7 +1649,7 @@ TEST(GeometryProjectorTests, GlobalGraticule_NoLargeProjectionJumps)
 //
 // The CW case is the regression test for the ring-winding fix: before the fix the
 // jump-detection runs were produced in reverse order and the CCW reconnection in
-// RectClipper assembled only a zero-width sliver along the leftmost meridian.
+// ClipBuilder assembled only a zero-width sliver along the leftmost meridian.
 //
 // All projections use computeBoundsForGlobalProjection() to derive the bounding box
 // from the projection's natural extent — no hard-coded bounds.
@@ -1786,7 +1786,7 @@ TEST(GeometryProjectorTests, WorldPolygon_GlobalProjections_BothWindingsProduceS
     // Compute the natural projected extent by sampling the full globe through this
     // projection. Using the natural extent as the bounding box ensures that pole-edge
     // run endpoints produced by jump detection land exactly on the box boundary, which
-    // is required for RectClipper's connectLines to reconnect them correctly.
+    // is required for ClipBuilder's connectLines to reconnect them correctly.
     std::unique_ptr<OGRCoordinateTransformation> ct(
         OGRCreateCoordinateTransformation(&wgs84, &target));
     ASSERT_TRUE(ct) << tc.name << ": failed to create coordinate transformation";
@@ -1883,7 +1883,7 @@ TEST(GeometryProjectorTests, WorldPolygon_LimitedDomainProjections_CCWDoesNotCra
       // Wide tmerc-like bounds contain the full projected world; the world polygon
       // clips to a valid polygon for these specific zone numbers.  Not all zones
       // produce non-degenerate results with this approach (the run endpoints must
-      // coincide exactly with the box boundary for RectClipper to close the ring);
+      // coincide exactly with the box boundary for ClipBuilder to close the ring);
       // zones 22, 33, and 43 have been verified to give frac ≈ 1.0.
       {"utm_zone22n", "+proj=utm +zone=22 +datum=WGS84 +units=m", -2e7, -1.1e7, 2e7, 1.1e7},
       {"utm_zone33n", "+proj=utm +zone=33 +datum=WGS84 +units=m", -2e7, -1.1e7, 2e7, 1.1e7},
@@ -1924,11 +1924,11 @@ TEST(GeometryProjectorTests, WorldPolygon_LimitedDomainProjections_CCWDoesNotCra
 //     ring is a single undensified segment spanning the full projection width.
 //     When the clipping box is larger than the natural projection extent both
 //     endpoints lie inside the box, so the jump detector broke the ring into
-//     interior-endpoint fragments that RectClipper could not reconnect.
+//     interior-endpoint fragments that ClipBuilder could not reconnect.
 //
 //  B) Leaking at the bottom (south-pole run endpoint inside box)
 //     Collignon: the south-pole segment's endpoints extend beyond the box in x
-//     but the segment crosses it.  Before the fix RectClipper traced the bottom
+//     but the segment crosses it.  Before the fix ClipBuilder traced the bottom
 //     box edge instead of the true south-pole chord.
 //
 //  C) Globe vanishes entirely (Interrupt pre-cuts required)
@@ -2042,7 +2042,7 @@ TEST(GeometryProjectorTests, WorldPolygon_ProblematicProjections_ViaTransformGeo
 
       // For Eckert projections verify that no vertex sits far below the natural
       // south-pole extent.  Natural south poles: eck1/eck2 ≈ −9.23 Mm,
-      // eck4 ≈ −8.46 Mm.  The pre-fix leaking bug caused RectClipper to trace the
+      // eck4 ≈ −8.46 Mm.  The pre-fix leaking bug caused ClipBuilder to trace the
       // bottom of the clipping box (−30 Mm with transformGeometry's internal box),
       // producing a flat edge well outside any legitimate Eckert south pole.
       if (std::string(tc.name).find("eck") == 0)

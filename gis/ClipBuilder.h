@@ -16,18 +16,18 @@ namespace Fmi
 {
 class GeometryBuilder;
 
-class RectClipper
+class ClipBuilder
 {
  public:
-  RectClipper() = delete;
-  explicit RectClipper(bool keep_inside) : itsKeepInsideFlag(keep_inside) {}
+  ClipBuilder() = delete;
+  explicit ClipBuilder(bool keep_inside) : itsKeepInsideFlag(keep_inside) {}
 
-  ~RectClipper();
+  ~ClipBuilder();
 
-  RectClipper(const RectClipper &other) = delete;
-  RectClipper &operator=(const RectClipper &other) = delete;
-  RectClipper(RectClipper &&other) = delete;
-  RectClipper &operator=(RectClipper &&other) = delete;
+  ClipBuilder(const ClipBuilder &other) = delete;
+  ClipBuilder &operator=(const ClipBuilder &other) = delete;
+  ClipBuilder(ClipBuilder &&other) = delete;
+  ClipBuilder &operator=(ClipBuilder &&other) = delete;
 
   void addExterior(OGRLinearRing *theRing);
   void addExterior(OGRLineString *theLine);

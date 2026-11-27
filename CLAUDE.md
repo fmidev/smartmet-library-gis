@@ -67,7 +67,7 @@ make -C test ASAN=yes test   # Address + UB sanitizer
 - `polyclip` / `polycut` — clip/cut preserving polygon type
 - Shape hierarchy: `Shape` (base) → `Shape_rect`, `Shape_circle`, `Shape_sphere`
 - `Box` — rectangle in projected coords with pixel-coordinate transform
-- `ShapeClipper`, `RectClipper` — internal clipping algorithm implementations
+- `ShapeClipper`, `ClipBuilder` — internal clipping algorithm implementations
 - `GeometryBuilder` — collects clipping output fragments
 - `GeometrySmoother` — weighted moving-average smoothing
 - `GeometrySimplifier` — Douglas-Peucker and Visvalingam-Whyatt vertex reduction with topology preservation

@@ -1,4 +1,4 @@
-#include "RectClipper.h"
+#include "ClipBuilder.h"
 #include "ClipperTools.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
@@ -62,7 +62,7 @@ bool closes_wrong_way(const OGRLineString& line,
  */
 // ----------------------------------------------------------------------
 
-void add_closed_line(const OGRLineString& line, Fmi::RectClipper& clipper)
+void add_closed_line(const OGRLineString& line, Fmi::ClipBuilder& clipper)
 {
   if (line.getNumPoints() < 4)
     return;
@@ -101,7 +101,7 @@ using Fmi::ClipperTools::remove_used_lines;
  */
 // ----------------------------------------------------------------------
 
-void reconnectLines(std::list<OGRLineString*>& lines, Fmi::RectClipper& clipper, bool keep_inside)
+void reconnectLines(std::list<OGRLineString*>& lines, Fmi::ClipBuilder& clipper, bool keep_inside)
 {
   // Nothing to reconnect if there aren't at least two lines
   if (lines.size() < 2)
@@ -211,7 +211,7 @@ void reconnectLines(std::list<OGRLineString*>& lines, Fmi::RectClipper& clipper,
  */
 // ----------------------------------------------------------------------
 
-Fmi::RectClipper::~RectClipper()
+Fmi::ClipBuilder::~ClipBuilder()
 {
   try
   {
@@ -229,7 +229,7 @@ Fmi::RectClipper::~RectClipper()
   }
 }
 
-void Fmi::RectClipper::reconnect()
+void Fmi::ClipBuilder::reconnect()
 {
   try
   {
@@ -247,7 +247,7 @@ void Fmi::RectClipper::reconnect()
  */
 // ----------------------------------------------------------------------
 
-void Fmi::RectClipper::release(GeometryBuilder &theBuilder)
+void Fmi::ClipBuilder::release(GeometryBuilder &theBuilder)
 {
   try
   {
@@ -270,7 +270,7 @@ void Fmi::RectClipper::release(GeometryBuilder &theBuilder)
  */
 // ----------------------------------------------------------------------
 
-void Fmi::RectClipper::clear()
+void Fmi::ClipBuilder::clear()
 {
   try
   {
@@ -290,7 +290,7 @@ void Fmi::RectClipper::clear()
  */
 // ----------------------------------------------------------------------
 
-bool Fmi::RectClipper::empty() const
+bool Fmi::ClipBuilder::empty() const
 {
   try
   {
@@ -308,7 +308,7 @@ bool Fmi::RectClipper::empty() const
  */
 // ----------------------------------------------------------------------
 
-void Fmi::RectClipper::addExterior(OGRLinearRing *theRing)
+void Fmi::ClipBuilder::addExterior(OGRLinearRing *theRing)
 {
   try
   {
@@ -329,7 +329,7 @@ void Fmi::RectClipper::addExterior(OGRLinearRing *theRing)
  */
 // ----------------------------------------------------------------------
 
-void Fmi::RectClipper::addExterior(OGRLineString *theLine)
+void Fmi::ClipBuilder::addExterior(OGRLineString *theLine)
 {
   try
   {
@@ -352,7 +352,7 @@ void Fmi::RectClipper::addExterior(OGRLineString *theLine)
  */
 // ----------------------------------------------------------------------
 
-void Fmi::RectClipper::reconnectWithoutBox()
+void Fmi::ClipBuilder::reconnectWithoutBox()
 {
   try
   {
