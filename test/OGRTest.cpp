@@ -1119,6 +1119,12 @@ std::unique_ptr<geos::geom::CoordinateSequence> make_sequence(const Points& pts)
   return seq;
 }
 
+std::unique_ptr<geos::geom::LinearRing> make_geos_ring(const geos::geom::GeometryFactory& factory,
+                                                       const Points& pts)
+{
+  return factory.createLinearRing(make_sequence(pts));
+}
+
 double area(const OGRGeometry& geom)
 {
   if (const auto* poly = dynamic_cast<const OGRPolygon*>(&geom))
@@ -1195,8 +1201,9 @@ std::pair<double, double> segment_parts(const geos::geom::GeometryFactory& facto
 
 // Polygons: the area of the result must equal the area of the floating precision GEOS OverlayNG
 // result, and their symmetric difference must have no area. Geometry::intersection is not used
-// since its snapping fallback would collapse the slivers.
-void polygons(bool keep_inside)
+// since its snapping fallback would collapse the slivers. With use_shape the polygons are
+// clipped with a Shape_rect instead of a Box.
+void polygons(bool keep_inside, bool use_shape = false)
 {
   using geos::operation::overlayng::OverlayNG;
 
@@ -1220,6 +1227,8 @@ void polygons(bool keep_inside)
                            {box.xmin(), box.ymax()},
                            {box.xmin(), box.ymin()}};
     auto geosbox = factory->createPolygon(factory->createLinearRing(make_sequence(boxpts)));
+    Fmi::Shape_sptr shape =
+        std::make_shared<Fmi::Shape_rect>(box.xmin(), box.ymin(), box.xmax(), box.ymax());
     int tested = 0;
     int errors = 0;
 
@@ -1269,8 +1278,13 @@ void polygons(bool keep_inside)
         Fmi::OGR::normalizeWindingOrder(&input);
 
         ++tested;
-        std::unique_ptr<OGRGeometry> output(keep_inside ? Fmi::OGR::polyclip(input, box)
-                                                        : Fmi::OGR::polycut(input, box));
+        std::unique_ptr<OGRGeometry> output;
+        if (use_shape)
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, shape)
+                                   : Fmi::OGR::polycut(input, shape));
+        else
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, box)
+                                   : Fmi::OGR::polycut(input, box));
         std::string problem;
         if (std::abs(area(*output) - exact->getArea()) > tolerance)
           problem = "area";
@@ -1488,6 +1502,284 @@ void clip_corner_cases()
   }
   if (errors > 0)
     TEST_FAILED("Test failed with " + std::to_string(errors) + " errors");
+  TEST_PASSED();
+}
+
+void polyclip_shape_rect_slivers()
+{
+  RandomSlivers::polygons(true, true);
+  TEST_PASSED();
+}
+
+void polycut_shape_rect_slivers()
+{
+  RandomSlivers::polygons(false, true);
+  TEST_PASSED();
+}
+
+// ----------------------------------------------------------------------
+
+// Randomized test with polygons whose vertices are integers around the rectangle 0,0-10,10, so
+// that rings often pass through the corners, touch the edges at vertices and run along the
+// edges: convex polygons and star shaped polygons, as shells and as holes of a large shell,
+// in both orientations.
+//
+// The reference is the area of the general GEOS overlay of the polygon with the rectangle
+// given as an ordinary five point polygon: geos::operation::overlayng::OverlayNG::overlay
+// with INTERSECTION for clipping and DIFFERENCE for cutting, which is what
+// OGRGeometry::Intersection and OGRGeometry::Difference use. The GEOS rectangle clipper
+// (RectangleIntersection, GEOSClipByRect) must not be used as the reference, since it
+// originates from the rectangle clipping code of this library.
+
+namespace RandomLattice
+{
+using RandomSlivers::Generator;
+using RandomSlivers::Points;
+
+double cross(const std::pair<double, double>& o,
+             const std::pair<double, double>& a,
+             const std::pair<double, double>& b)
+{
+  return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first);
+}
+
+Points random_points(Generator& gen, std::size_t count)
+{
+  Points pts;
+  for (std::size_t i = 0; i < count; i++)
+  {
+    const double x = static_cast<double>(gen.pick(17)) - 3;
+    const double y = static_cast<double>(gen.pick(17)) - 3;
+    pts.emplace_back(x, y);
+  }
+  std::sort(pts.begin(), pts.end());
+  pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+  return pts;
+}
+
+// Convex hull of random points
+Points make_convex(Generator& gen)
+{
+  const Points pts = random_points(gen, 3 + gen.pick(4));
+  if (pts.size() < 3)
+    return {};
+  Points hull(2 * pts.size());
+  std::size_t k = 0;
+  for (std::size_t i = 0; i < pts.size(); i++)
+  {
+    while (k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0)
+      k--;
+    hull[k++] = pts[i];
+  }
+  for (std::size_t i = pts.size() - 1, t = k + 1; i > 0; i--)
+  {
+    while (k >= t && cross(hull[k - 2], hull[k - 1], pts[i - 1]) <= 0)
+      k--;
+    hull[k++] = pts[i - 1];
+  }
+  hull.resize(k);
+  if (hull.size() < 4)
+    return {};
+  return hull;
+}
+
+// Random points in the order of their direction from the centroid. Invalid ones are skipped.
+Points make_star(Generator& gen)
+{
+  Points pts = random_points(gen, 3 + gen.pick(8));
+  if (pts.size() < 3)
+    return {};
+  double cx = 0;
+  double cy = 0;
+  for (const auto& p : pts)
+  {
+    cx += p.first;
+    cy += p.second;
+  }
+  cx /= pts.size();
+  cy /= pts.size();
+  std::sort(pts.begin(),
+            pts.end(),
+            [cx, cy](const std::pair<double, double>& a, const std::pair<double, double>& b)
+            { return atan2(a.second - cy, a.first - cx) < atan2(b.second - cy, b.first - cx); });
+  pts.push_back(pts.front());
+  return pts;
+}
+
+void run(bool keep_inside, bool use_shape)
+{
+  using geos::operation::overlayng::OverlayNG;
+  using RandomSlivers::area;
+  using RandomSlivers::make_geos_ring;
+  using RandomSlivers::make_ogr_ring;
+
+  Fmi::Shape_sptr shape = std::make_shared<Fmi::Shape_rect>(0, 0, 10, 10);
+  Fmi::Box box(0, 0, 10, 10, 10, 10);
+  const Points shell = {{-20, -20}, {20, -20}, {20, 20}, {-20, 20}, {-20, -20}};
+  const Points boxpts = {{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}};
+
+  auto factory = geos::geom::GeometryFactory::create();
+  auto geosbox = factory->createPolygon(make_geos_ring(*factory, boxpts));
+
+  Generator gen;
+  int tested = 0;
+  int errors = 0;
+
+  for (int n = 0; n < 1500; n++)
+  {
+    const auto ring = (n % 2 == 0 ? make_convex(gen) : make_star(gen));
+    if (ring.empty())
+      continue;
+
+    for (int hole = 0; hole < 2; hole++)
+    {
+      std::unique_ptr<geos::geom::Polygon> geospoly;
+      if (hole != 0)
+      {
+        std::vector<std::unique_ptr<geos::geom::LinearRing>> holes;
+        holes.push_back(make_geos_ring(*factory, ring));
+        geospoly = factory->createPolygon(make_geos_ring(*factory, shell), std::move(holes));
+      }
+      else
+        geospoly = factory->createPolygon(make_geos_ring(*factory, ring));
+
+      if (!geospoly->isValid())
+        continue;
+
+      const double expected =
+          OverlayNG::overlay(geospoly.get(),
+                             geosbox.get(),
+                             keep_inside ? OverlayNG::INTERSECTION : OverlayNG::DIFFERENCE)
+              ->getArea();
+
+      for (int reversed = 0; reversed < 2; reversed++)
+      {
+        OGRPolygon input;
+        if (hole != 0)
+          input.addRingDirectly(make_ogr_ring(shell, reversed));
+        input.addRingDirectly(make_ogr_ring(ring, reversed));
+        Fmi::OGR::normalizeWindingOrder(&input);
+
+        ++tested;
+        std::unique_ptr<OGRGeometry> output;
+        if (use_shape)
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, shape)
+                                   : Fmi::OGR::polycut(input, shape));
+        else
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, box)
+                                   : Fmi::OGR::polycut(input, box));
+
+        const bool valid = (output->IsEmpty() != 0 || output->IsValid() != 0);
+        if ((!valid || std::abs(area(*output) - expected) > 1e-9) && ++errors <= 5)
+        {
+          std::cerr << "\n\tinput   :\t" << Fmi::OGR::exportToWkt(input, 17)
+                    << "\n\texpected area:\t" << expected << "\n\tresult area  :\t"
+                    << area(*output) << (valid ? "" : " (invalid)") << "\n\tresult  :\t"
+                    << Fmi::OGR::exportToWkt(*output, 17) << "\n";
+        }
+      }
+    }
+  }
+
+  if (tested < 3000)
+    TEST_FAILED("Only " + std::to_string(tested) + " valid random polygons");
+  if (errors > 0)
+    TEST_FAILED("Test failed with " + std::to_string(errors) + " errors out of " +
+                std::to_string(tested));
+}
+}  // namespace RandomLattice
+
+void polyclip_shape_rect_randomized()
+{
+  RandomLattice::run(true, true);
+  TEST_PASSED();
+}
+
+void polycut_shape_rect_randomized()
+{
+  RandomLattice::run(false, true);
+  TEST_PASSED();
+}
+
+// Holes and polygons which cover corners of the rectangle or pass through them. The areas are
+// those of OGRGeometry::Difference and OGRGeometry::Intersection with the rectangle as an
+// ordinary polygon (the general GEOS overlay, not the GEOS rectangle clipper).
+void polycut_shape_rect_corners()
+{
+  using namespace Fmi;
+
+  Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(0, 0, 10, 10);
+
+  OGRPolygon rect;
+  {
+    auto* ring = new OGRLinearRing;
+    ring->addPoint(0, 0);
+    ring->addPoint(10, 0);
+    ring->addPoint(10, 10);
+    ring->addPoint(0, 10);
+    ring->addPoint(0, 0);
+    rect.addRingDirectly(ring);
+  }
+
+  // Input, area of the difference, area of the intersection
+  struct Case
+  {
+    const char* wkt;
+    double cut;
+    double clip;
+  };
+
+  const Case tests[] = {
+      // hole covers the two lower corners
+      {"POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-1 5,-1 -1,11 -1,11 2,-1 5))", 1481, 65},
+      // hole through the lower left corner and across the rectangle
+      {"POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-2 2,5 9,12 7,0 0,-2 2))",
+       1494.2619047619048,
+       55.238095238095241},
+      // hole along the right and bottom edges and across the rectangle, no vertex inside it
+      {"POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-2 11,10 11,10 0,4 0,-2 11))",
+       1486.3333333333333,
+       14.666666666666666},
+      // hole covers three corners
+      {"POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-2 10,10 10,0 -2,-2 10))",
+       1486.3333333333333,
+       41.666666666666671},
+      // polygon covers two corners and its edge passes through the other two
+      {"POLYGON ((0 10,10 0,15 15,0 10))", 50, 50},
+      // polygon touches a corner from the outside
+      {"POLYGON ((10 10,15 12,12 15,10 10))", 10.5, 0}};
+
+  for (const auto& test : tests)
+  {
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(test.wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + test.wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+
+    // Make sure the listed areas are those of the general overlay
+    std::unique_ptr<OGRGeometry> difference(in->Difference(&rect));
+    std::unique_ptr<OGRGeometry> intersection(in->Intersection(&rect));
+    if (std::abs(RandomSlivers::area(*difference) - test.cut) > 1e-9 ||
+        std::abs(RandomSlivers::area(*intersection) - test.clip) > 1e-9)
+      TEST_FAILED(std::string("Input ") + test.wkt + ": the reference areas are " +
+                  std::to_string(RandomSlivers::area(*difference)) + " and " +
+                  std::to_string(RandomSlivers::area(*intersection)));
+
+    for (int clip = 0; clip < 2; clip++)
+    {
+      std::unique_ptr<OGRGeometry> out(clip != 0 ? OGR::polyclip(*in, shape)
+                                                 : OGR::polycut(*in, shape));
+      const double expected = (clip != 0 ? test.clip : test.cut);
+      const double area = RandomSlivers::area(*out);
+      const char* name = (clip != 0 ? "polyclip " : "polycut ");
+      if (std::abs(area - expected) > 1e-9)
+        TEST_FAILED(std::string(name) + test.wkt + ": expected area " + std::to_string(expected) +
+                    ", got " + std::to_string(area) + " for " + OGR::exportToWkt(*out));
+      if (out->IsEmpty() == 0 && out->IsValid() == 0)
+        TEST_FAILED(std::string(name) + test.wkt + ": invalid result " + OGR::exportToWkt(*out));
+    }
+  }
   TEST_PASSED();
 }
 
@@ -2229,7 +2521,7 @@ void polycut_shape_rect()
       {"POLYGON ((15 15,15 16,16 16,16 15,15 15))", "POLYGON ((15 15,16 15,16 16,15 16,15 15))"},
       // polygon surrounds the rectangle
       {"POLYGON ((-1 -1,-1 11,11 11,11 -1,-1 -1))",
-       "POLYGON ((-1 -1,-1 11,11 11,11 -1,-1 -1),(0 0,10 0,10 10,0 10,0 0))"},
+       "POLYGON ((-1 -1,11 -1,11 11,-1 11,-1 -1),(0 0,0 10,10 10,10 0,0 0))"},
       // polygon cuts the rectangle
       {"POLYGON ((-1 -1,-1 5,5 5,5 -1,-1 -1))", "POLYGON ((-1 -1,5 -1,5 0,0 0,0 5,-1 5,-1 -1))"},
       // polygon with hole cuts the rectangle
@@ -2270,8 +2562,8 @@ void polycut_shape_rect()
       {"POLYGON ((0 5,5 7,10 5,0 5))", "GEOMETRYCOLLECTION EMPTY"},
 
       // No points inside, one intersection
-      {"POLYGON ((-5 10,0 15,0 10,-5 10))", "POLYGON ((-5 10,0 15,0 10,-5 10))"},
-      {"POLYGON ((-5 10,0 5,-5 0,-5 10))", "POLYGON ((-5 0,-5 10,0 5,-5 0))"},
+      {"POLYGON ((-5 10,0 10,0 15,-5 10))", "POLYGON ((-5 10,0 10,0 15,-5 10))"},
+      {"POLYGON ((-5 10,0 5,-5 0,-5 10))", "POLYGON ((-5 0,0 5,-5 10,-5 0))"},
       // No points inside, two intersections
       {"POLYGON ((-5 5,0 10,0 0,-5 5))", "POLYGON ((-5 5,0 0,0 10,-5 5))"},
       {"POLYGON ((-5 5,0 10,0 5,-5 5))", "POLYGON ((-5 5,0 5,0 10,-5 5))"},
@@ -2301,7 +2593,7 @@ void polycut_shape_rect()
        "POLYGON ((-2 -2,12 -2,12 12,-2 12,-2 -2),(-1 -1,-1 11,11 11,11 -1,-1 -1))"},
       // Polygon surrounding the rect, but with a hole inside the rect
       {"POLYGON ((-2 -2,-2 12,12 12,12 -2,-2 -2),(1 1,9 1,9 9,1 9,1 1))",
-       "POLYGON ((-2 -2,-2 12,12 12,12 -2,-2 -2),(0 0,10 0,10 10,0 10,0 0))"},
+       "POLYGON ((-2 -2,12 -2,12 12,-2 12,-2 -2),(0 0,0 10,10 10,10 0,0 0))"},
       // Polygon with hole cut at the right corner
       {"POLYGON ((5 5,15 5,15 -5,5 -5,5 5),(8 1,8 -1,9 -1,9 1,8 1))",
        "POLYGON ((5 -5,15 -5,15 5,10 5,10 0,9 0,9 -1,8 -1,8 0,5 0,5 -5))"},
@@ -2309,17 +2601,18 @@ void polycut_shape_rect()
       {"POLYGON ((-6 5,5 5,5 -6,-6 5))", "POLYGON ((-6 5,5 -6,5 0,0 0,0 5,-6 5))"},
       // Hole in a corner
       {"POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-5 5,-5 -5,5 -5,5 5,-5 5))",
-       "POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-5 -5,5 -5,5 0,10 0,10 10,0 10,0 5,-5 5,-5 -5))"},
+       "POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(-5 -5,-5 5,0 5,0 10,10 10,10 0,5 0,5 "
+       "-5,-5 -5))"},
       // Hole going around a corner
       {"POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-6 5,5 -6,5 5,-6 5))",
-       "POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-6 5,5 -6,5 0,10 0,10 10,0 10,0 5,-6 5))"},
+       "POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(-6 5,0 5,0 10,10 10,10 0,5 0,5 -6,-6 5))"},
       // Surround the rectangle, hole outside rectangle
       {"POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-5 5,-6 5,-6 6,-5 6,-5 5))",
-       "POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-6 5,-5 5,-5 6,-6 6,-6 5),(0 0,10 0,10 "
-       "10,0 10,0 0))"},
+       "POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(-6 5,-6 6,-5 6,-5 5,-6 5),(0 0,0 10,10 "
+       "10,10 0,0 0))"},
       // Surround the rectangle, hole outside rectangle but shares edge
       {"POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-1 5,0 5,0 6,-1 6,-1 5))",
-       "POLYGON ((-15 -15,-15 15,15 15,15 -15,-15 -15),(-1 5,0 5,0 0,10 0,10 10,0 10,0 6,-1 6,-1 "
+       "POLYGON ((-15 -15,15 -15,15 15,-15 15,-15 -15),(-1 5,-1 6,0 6,0 10,10 10,10 0,0 0,0 5,-1 "
        "5))"},
       // Polygon with hole, box intersects both
       {"POLYGON ((-5 1,-5 9,5 9,5 1,-5 1),(-4 8,-4 2,4 2,4 8,-4 8)))",
@@ -3058,6 +3351,11 @@ class tests : public tframe::tests
     TEST(polycut_shape_rect);
     TEST(polycut_shape_rect_touching_hole);
     TEST(polycut_shape_rect_touching_corner_and_edge);
+    TEST(polycut_shape_rect_corners);
+    TEST(polyclip_shape_rect_randomized);
+    TEST(polycut_shape_rect_randomized);
+    TEST(polyclip_shape_rect_slivers);
+    TEST(polycut_shape_rect_slivers);
     TEST(polyclip_shape_rect_spike);
     TEST(polyclip_shape_circle_accuracy);
     TEST(exportToSvg_wiki_examples);

@@ -109,8 +109,10 @@
 
 #include "GeometryBuilder.h"
 #include "OGR.h"
+#include "RectPolygonClipper.h"
 #include "Shape.h"
 #include "ShapeClipper.h"
+#include "Shape_rect.h"
 #include <macgyver/Exception.h>
 #include <memory>
 #include <ogr_geometry.h>
@@ -473,6 +475,21 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
     std::unique_ptr<OGRGeometry> normalizedOwner(theGeom->clone());
     OGR::normalizeWindingOrder(normalizedOwner.get());
     theGeom = dynamic_cast<const OGRPolygon *>(normalizedOwner.get());
+
+    // A rectangle has an algorithm of its own, which handles rings touching the rectangle,
+    // running along its edges or passing through its corners
+    if (const auto *rect = dynamic_cast<const Shape_rect *>(theShape.get()))
+    {
+      RectPolygonClipper::clip(*theGeom,
+                               theBuilder,
+                               rect->xmin(),
+                               rect->ymin(),
+                               rect->xmax(),
+                               rect->ymax(),
+                               max_length,
+                               keep_inside);
+      return;
+    }
 
     // Clip the exterior first to see what's going on
 
