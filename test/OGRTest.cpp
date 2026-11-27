@@ -3455,12 +3455,12 @@ void polyclip_shape_circle_accuracy()
 // about twice the area lost by a 1 degree polygon approximation of the whole circle. Results
 // must also be valid.
 //
-// Shape_sphere is a circle on the earth: centre in longitude/latitude, radius in metres. It
-// clips in the azimuthal equidistant projection centred at its centre (OGR SetAE), where it
-// is a planar circle and where it calculates the intersections with straight edges. So the
-// lattice is placed in that projection (unit 10 km, radius 50 km), the vertices are given to
-// the clipper in longitude/latitude, and the result vertices are projected back for the area.
-// The reference is thus exact up to the inverse/forward projection round trip of the vertices.
+// Shape_sphere is a circle on the earth: centre in longitude/latitude, radius in metres. The
+// lattice is placed in the azimuthal equidistant projection centred at the centre (OGR SetAE),
+// where the sphere is a planar circle (unit 10 km, radius 50 km), and the vertices are given to
+// the clipper in longitude/latitude. Input edges are straight lines in longitude/latitude, so
+// the reference is calculated in longitude/latitude: the 3600 vertex circle is projected back
+// vertex by vertex, and the areas and lengths of the results are measured in longitude/latitude.
 
 namespace RandomCircle
 {
@@ -3477,7 +3477,6 @@ struct Setup
   Fmi::Shape_sptr shape;
   double scale = 1;  // lattice unit in the plane
   std::unique_ptr<OGRCoordinateTransformation> to_input;
-  std::unique_ptr<OGRCoordinateTransformation> to_plane;
 
   explicit Setup(bool sphere)
   {
@@ -3495,7 +3494,6 @@ struct Setup
     ae.SetAE(60, 25, 0, 0);
     ae.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
     to_input.reset(OGRCreateCoordinateTransformation(&ae, &latlon));
-    to_plane.reset(OGRCreateCoordinateTransformation(&latlon, &ae));
   }
 
   // Lattice to plane coordinates, the circle is centred at the origin
@@ -3518,12 +3516,6 @@ struct Setup
     return ret;
   }
 
-  void to_plane_coordinates(OGRGeometry& geom) const
-  {
-    if (to_plane && !geom.IsEmpty())
-      geom.transform(to_plane.get());
-  }
-
   std::unique_ptr<geos::geom::Polygon> circle(const geos::geom::GeometryFactory& factory) const
   {
     Points pts;
@@ -3534,7 +3526,7 @@ struct Setup
       pts.emplace_back(5 * scale * exact(cos(2 * M_PI * i / n)),
                        5 * scale * exact(sin(2 * M_PI * i / n)));
     pts.push_back(pts.front());
-    return factory.createPolygon(make_geos_ring(factory, pts));
+    return factory.createPolygon(make_geos_ring(factory, input(pts)));
   }
 };
 
@@ -3579,12 +3571,11 @@ void run_polygons(bool keep_inside, bool sphere)
 {
   using geos::operation::overlayng::OverlayNG;
   const Setup setup(sphere);
-  const double r = 5 * setup.scale;
-  const double tolerance = 1e-4 * M_PI * r * r;
   const Points shell = setup.plane({{-20, -20}, {30, -20}, {30, 30}, {-20, 30}, {-20, -20}});
 
   auto factory = geos::geom::GeometryFactory::create();
   auto geoscircle = setup.circle(*factory);
+  const double tolerance = 1e-4 * geoscircle->getArea();
 
   Generator gen;
   Counts counts;
@@ -3601,11 +3592,12 @@ void run_polygons(bool keep_inside, bool sphere)
       if (hole != 0)
       {
         std::vector<std::unique_ptr<geos::geom::LinearRing>> holes;
-        holes.push_back(make_geos_ring(*factory, ring));
-        geospoly = factory->createPolygon(make_geos_ring(*factory, shell), std::move(holes));
+        holes.push_back(make_geos_ring(*factory, setup.input(ring)));
+        geospoly =
+            factory->createPolygon(make_geos_ring(*factory, setup.input(shell)), std::move(holes));
       }
       else
-        geospoly = factory->createPolygon(make_geos_ring(*factory, ring));
+        geospoly = factory->createPolygon(make_geos_ring(*factory, setup.input(ring)));
       if (!geospoly->isValid())
         continue;
 
@@ -3632,7 +3624,6 @@ void run_polygons(bool keep_inside, bool sphere)
           if (!output)
             output = std::make_unique<OGRPolygon>();
           const std::string wkt = Fmi::OGR::exportToWkt(*output, 17);
-          setup.to_plane_coordinates(*output);
           const bool valid = (output->IsEmpty() != 0 || output->IsValid() != 0);
           const double got = area(*output);
           if (!valid)
@@ -3662,16 +3653,16 @@ std::string run_lines(bool keep_inside, bool sphere)
 {
   using geos::operation::overlayng::OverlayNG;
   const Setup setup(sphere);
-  const double r = 5 * setup.scale;
   auto factory = geos::geom::GeometryFactory::create();
   auto geoscircle = setup.circle(*factory);
+  const double r = geoscircle->getLength() / (2 * M_PI);  // in input coordinates
 
   Generator gen;
   Counts counts;
 
   for (int n = 0; n < 1500; n++)
   {
-    auto pts = setup.plane(make_star(gen));
+    auto pts = setup.input(setup.plane(make_star(gen)));
     if (pts.size() < 4)
       continue;
     pts.pop_back();  // an open line
@@ -3693,7 +3684,7 @@ std::string run_lines(bool keep_inside, bool sphere)
     }
 
     OGRLineString input;
-    for (const auto& p : setup.input(pts))
+    for (const auto& p : pts)
       input.addPoint(p.first, p.second);
     ++counts.tested;
 
@@ -3705,7 +3696,6 @@ std::string run_lines(bool keep_inside, bool sphere)
       if (!output)
         output = std::make_unique<OGRLineString>();
       const std::string wkt = Fmi::OGR::exportToWkt(*output, 17);
-      setup.to_plane_coordinates(*output);
       const double got = length(*output);
       // A tangent of the 3600 vertex polygon may differ from that of the circle by 1e-3 * r
       if (std::abs(got - expected) <= 2e-3 * r)
@@ -3761,6 +3751,108 @@ void lineclip_shape_circle_randomized()
   TEST_PASSED();
 }
 
+// A sphere of radius 50 km at 20E 60.3N crossed by edges along 60N from 10E to 30E. The input
+// edges are straight in longitude/latitude, so the parallel crosses the circle, while the
+// straight line between the projected end points passes far south of it. Reference: OGR
+// Intersection/Difference in longitude/latitude with the circle as a 3600 vertex polygon
+// projected back from the azimuthal equidistant plane of the sphere.
+
+void polyclip_shape_sphere_long_edges()
+{
+  const double r = 50000;
+  Fmi::Shape_sptr shape = std::make_shared<Fmi::Shape_sphere>(20, 60.3, r);
+
+  OGRSpatialReference latlon;
+  latlon.importFromEPSG(4326);
+  latlon.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  OGRSpatialReference ae;
+  ae.SetAE(60.3, 20, 0, 0);
+  ae.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  std::unique_ptr<OGRCoordinateTransformation> to_latlon(
+      OGRCreateCoordinateTransformation(&ae, &latlon));
+  std::unique_ptr<OGRCoordinateTransformation> to_ae(
+      OGRCreateCoordinateTransformation(&latlon, &ae));
+
+  auto* ring = new OGRLinearRing;
+  for (int i = 0; i < 3600; i++)
+  {
+    double x = r * cos(2 * M_PI * i / 3600);
+    double y = r * sin(2 * M_PI * i / 3600);
+    to_latlon->Transform(1, &x, &y);
+    ring->addPoint(x, y);
+  }
+  ring->closeRings();
+  OGRPolygon circle;
+  circle.addRingDirectly(ring);
+  const double tolerance = 1e-4 * circle.get_Area();
+
+  std::string errors;
+  auto check = [&](const std::string& what, OGRGeometry* result, const OGRGeometry* expected)
+  {
+    std::unique_ptr<OGRGeometry> got(result);
+    std::unique_ptr<const OGRGeometry> ref(expected);
+    const double a = (got ? RandomSlivers::area(*got) : 0);
+    const double b = RandomSlivers::area(*ref);
+    if (std::abs(a - b) > tolerance)
+      errors += "\n\t" + what + ": area " + std::to_string(a) + ", expected " +
+                std::to_string(b);
+  };
+
+  OGRPolygon box;
+  auto* shell = new OGRLinearRing;
+  shell->addPoint(10, 60);
+  shell->addPoint(10, 70);
+  shell->addPoint(30, 70);
+  shell->addPoint(30, 60);
+  shell->addPoint(10, 60);
+  box.addRingDirectly(shell);
+  check("polyclip", Fmi::OGR::polyclip(box, shape), box.Intersection(&circle));
+  check("polycut", Fmi::OGR::polycut(box, shape), box.Difference(&circle));
+
+  // The crossing points of the parallel, compared in metres in the plane
+  OGRLineString line;
+  line.addPoint(10, 60);
+  line.addPoint(30, 60);
+  std::unique_ptr<OGRGeometry> clipped(Fmi::OGR::lineclip(line, shape));
+  std::unique_ptr<OGRGeometry> expected(line.Intersection(&circle));
+  const auto* got = dynamic_cast<const OGRLineString*>(clipped.get());
+  const auto* ref = dynamic_cast<const OGRLineString*>(expected.get());
+  if (ref == nullptr || ref->getNumPoints() < 2)
+    TEST_FAILED("Reference failed to clip the parallel");
+  if (got == nullptr || got->getNumPoints() < 2)
+    errors += "\n\tlineclip: no single line in " +
+              (clipped ? Fmi::OGR::exportToWkt(*clipped, 6) : std::string("null"));
+  else
+  {
+    for (int end = 0; end < 2; end++)
+    {
+      OGRPoint p1;
+      OGRPoint p2;
+      got->getPoint(end == 0 ? 0 : got->getNumPoints() - 1, &p1);
+      ref->getPoint(end == 0 ? 0 : ref->getNumPoints() - 1, &p2);
+      double x1 = p1.getX(), y1 = p1.getY(), x2 = p2.getX(), y2 = p2.getY();
+      to_ae->Transform(1, &x1, &y1);
+      to_ae->Transform(1, &x2, &y2);
+      const double dist = std::hypot(x1 - x2, y1 - y2);
+      if (dist > 1e-3 * r)
+        errors += "\n\tlineclip: crossing point " + std::to_string(end) + " off by " +
+                  std::to_string(dist) + " m";
+    }
+  }
+
+  std::unique_ptr<OGRGeometry> cut(Fmi::OGR::linecut(line, shape));
+  std::unique_ptr<OGRGeometry> cutref(line.Difference(&circle));
+  const double len = (cut ? RandomCircle::length(*cut) : 0);
+  const double reflen = RandomCircle::length(*cutref);
+  if (std::abs(len - reflen) > 1e-3 * r / 111000)
+    errors += "\n\tlinecut: length " + std::to_string(len) + ", expected " +
+              std::to_string(reflen);
+
+  if (!errors.empty())
+    TEST_FAILED(errors);
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -3806,6 +3898,7 @@ class tests : public tframe::tests
     TEST(polyclip_shape_sphere_randomized);
     TEST(polycut_shape_sphere_randomized);
     TEST(lineclip_shape_circle_randomized);
+    TEST(polyclip_shape_sphere_long_edges);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);

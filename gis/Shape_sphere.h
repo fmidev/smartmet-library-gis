@@ -24,7 +24,6 @@ class Shape_sphere : public Shape
   int clip(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const override;
   int cut(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const override;
 
-
   int getPosition(double x, double y) const override;
 
   bool isInsideRing(const OGRLinearRing& theRing) const override;
@@ -33,7 +32,6 @@ class Shape_sphere : public Shape
   OGRLineString* makeLineRing(double theMaximumSegmentLength) const override;
   OGRLinearRing* makeRing(double theMaximumSegmentLength) const override;
   OGRLinearRing* makeHole(double theMaximumSegmentLength) const override;
-
 
   void print(std::ostream& stream) override;
 
@@ -55,6 +53,9 @@ class Shape_sphere : public Shape
   void setRadius(double theRadius);
 
  private:
+  OGRLineString* project(const OGRLineString& theLine, OGRLineString* theResult) const;
+  OGRPolygon* project(const OGRPolygon& thePolygon) const;
+
   double itsX;  // Center coordinates (latlon)
   double itsY;
   double itsXX = 0.0;  // Center coordinates (azimuthal equidistant)

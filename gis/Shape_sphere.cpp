@@ -368,24 +368,156 @@ OGRLinearRing* Shape_sphere::makeHole(double theMaximumSegmentLength) const
   }
 }
 
-int Shape_sphere::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const
+namespace
+{
+// Distance of point p from the segment a-b
+double segment_distance(double px, double py, double ax, double ay, double bx, double by)
+{
+  const double dx = bx - ax;
+  const double dy = by - ay;
+  const double len2 = dx * dx + dy * dy;
+  double t = 0;
+  if (len2 > 0)
+    t = std::max(0.0, std::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return std::hypot(px - ax - t * dx, py - ay - t * dy);
+}
+
+struct EdgeDensifier
+{
+  OGRCoordinateTransformation* transformation;
+  double cx;  // centre of the circle in the plane
+  double cy;
+  double radius;     // radius of the circle in the plane
+  double tolerance;  // allowed deviation of a projected edge from the true edge
+  double lon1;       // edge start and extent in longitude/latitude
+  double lat1;
+  double dlon;
+  double dlat;
+  OGRLineString* result;
+
+  void project(double t, double& x, double& y) const
+  {
+    x = lon1 + t * dlon;
+    y = lat1 + t * dlat;
+    if (transformation->Transform(1, &x, &y) == 0)
+      throw Fmi::Exception(BCP, "Failed to project a point to be clipped by a sphere");
+  }
+
+  // Add the points strictly between t0 and t1 needed near the circle for the projected edge to
+  // follow the true edge within the tolerance. The deviation is estimated at the midpoint and the
+  // quarter points, since the projected edge may also be S-shaped (for example through the
+  // centre); a part which stays inside or outside the circle even when allowing for twice that
+  // deviation is not split.
+  void densify(double t0, double x0, double y0, double t1, double x1, double y1, int depth) const
+  {
+    if (depth > 40)
+      return;
+    double deviation = 0;
+    for (double f : {0.25, 0.75})
+    {
+      double x = 0;
+      double y = 0;
+      project(t0 + f * (t1 - t0), x, y);
+      deviation = std::max(deviation, segment_distance(x, y, x0, y0, x1, y1));
+    }
+    const double tm = 0.5 * (t0 + t1);
+    double xm = 0;
+    double ym = 0;
+    project(tm, xm, ym);
+    deviation = std::max(deviation, segment_distance(xm, ym, x0, y0, x1, y1));
+    // Only a part which may cross the circle is split: the intersections are what the clipper
+    // needs, the parts entirely inside or outside are kept or dropped as they are.
+    const double farthest = std::max(std::hypot(x0 - cx, y0 - cy), std::hypot(x1 - cx, y1 - cy));
+    if (deviation <= tolerance || farthest + 2 * deviation < radius ||
+        segment_distance(cx, cy, x0, y0, x1, y1) - 2 * deviation > radius)
+      return;
+    densify(t0, x0, y0, tm, xm, ym, depth + 1);
+    result->addPoint(xm, ym);
+    densify(tm, xm, ym, t1, x1, y1, depth + 1);
+  }
+};
+}  // namespace
+
+// Project a line given in longitude/latitude to the azimuthal equidistant plane of the sphere.
+// The edges are straight lines in longitude/latitude, so points are added along them where
+// needed for the projected edges to follow them (an edge whose longitudes differ by over 180
+// degrees goes over the antimeridian, as a straight line in the plane does).
+
+OGRLineString* Shape_sphere::project(const OGRLineString& theLine, OGRLineString* theResult) const
+{
+  const int n = theLine.getNumPoints();
+  if (n == 0)
+    return theResult;
+
+  EdgeDensifier densifier{transformation,
+                          itsXX,
+                          itsYY,
+                          itsRadius,
+                          itsRadius * (1 - cos(itsBorderAngleStep / 2)) / 10,
+                          0,
+                          0,
+                          0,
+                          0,
+                          theResult};
+
+  double x0 = 0;
+  double y0 = 0;
+  densifier.lon1 = theLine.getX(0);
+  densifier.lat1 = theLine.getY(0);
+  densifier.project(0, x0, y0);
+  theResult->addPoint(x0, y0);
+
+  for (int i = 1; i < n; i++)
+  {
+    densifier.lon1 = theLine.getX(i - 1);
+    densifier.lat1 = theLine.getY(i - 1);
+    densifier.dlon = theLine.getX(i) - densifier.lon1;
+    densifier.dlat = theLine.getY(i) - densifier.lat1;
+    if (densifier.dlon > 180)
+      densifier.dlon -= 360;
+    else if (densifier.dlon < -180)
+      densifier.dlon += 360;
+    double x1 = theLine.getX(i);
+    double y1 = theLine.getY(i);
+    if (transformation->Transform(1, &x1, &y1) == 0)
+      throw Fmi::Exception(BCP, "Failed to project a point to be clipped by a sphere");
+    densifier.densify(0, x0, y0, 1, x1, y1, 0);
+    theResult->addPoint(x1, y1);
+    x0 = x1;
+    y0 = y1;
+  }
+  return theResult;
+}
+
+OGRPolygon* Shape_sphere::project(const OGRPolygon& thePolygon) const
+{
+  std::unique_ptr<OGRPolygon> ret(new OGRPolygon);
+  for (int i = 0, n = thePolygon.getNumInteriorRings() + 1; i < n; i++)
+  {
+    const auto* ring = (i == 0 ? thePolygon.getExteriorRing() : thePolygon.getInteriorRing(i - 1));
+    if (ring == nullptr)
+      continue;
+    ret->addRingDirectly(static_cast<OGRLinearRing*>(project(*ring, new OGRLinearRing)));
+  }
+  return ret.release();
+}
+
+int Shape_sphere::cut(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const
 {
   try
   {
     if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
-    std::vector<OGRLineString *> lines;
+    std::vector<OGRLineString*> lines;
     // Clip in the azimuthal equidistant projection, where the shape is a planar circle
-    std::unique_ptr<OGRLineString> projected(theGeom->clone());
-    if (projected->transform(transformation) != OGRERR_NONE)
-      throw Fmi::Exception(BCP, "Failed to project the line to be clipped by a sphere");
+    std::unique_ptr<OGRLineString> projected(project(*theGeom, new OGRLineString));
     const int position =
         CirclePolygonClipper::clipLine(*projected, itsXX, itsYY, itsRadius, false, lines);
-    for (auto *li : lines)
+    for (auto* li : lines)
       if (li->transform(reverseTransformation) != OGRERR_NONE)
       {
-        for (auto *l : lines)
+        for (auto* l : lines)
           delete l;
         throw Fmi::Exception(BCP, "Failed to project the line clipped by a sphere");
       }
@@ -394,13 +526,13 @@ int Shape_sphere::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bo
     {
       if (!theClipper.getKeepInsideFlag())
       {
-        for (auto *li : lines)
+        for (auto* li : lines)
           delete li;
         return position;
       }
     }
 
-    for (auto *li : lines)
+    for (auto* li : lines)
       theClipper.add(li, exterior);
 
     return position;
@@ -411,24 +543,22 @@ int Shape_sphere::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bo
   }
 }
 
-int Shape_sphere::clip(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const
+int Shape_sphere::clip(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const
 {
   try
   {
     if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
-    std::vector<OGRLineString *> lines;
+    std::vector<OGRLineString*> lines;
     // Clip in the azimuthal equidistant projection, where the shape is a planar circle
-    std::unique_ptr<OGRLineString> projected(theGeom->clone());
-    if (projected->transform(transformation) != OGRERR_NONE)
-      throw Fmi::Exception(BCP, "Failed to project the line to be clipped by a sphere");
+    std::unique_ptr<OGRLineString> projected(project(*theGeom, new OGRLineString));
     const int position =
         CirclePolygonClipper::clipLine(*projected, itsXX, itsYY, itsRadius, true, lines);
-    for (auto *li : lines)
+    for (auto* li : lines)
       if (li->transform(reverseTransformation) != OGRERR_NONE)
       {
-        for (auto *l : lines)
+        for (auto* l : lines)
           delete l;
         throw Fmi::Exception(BCP, "Failed to project the line clipped by a sphere");
       }
@@ -437,13 +567,13 @@ int Shape_sphere::clip(const OGRLineString *theGeom, ShapeClipper &theClipper, b
     {
       if (theClipper.getKeepInsideFlag())
       {
-        for (auto *li : lines)
+        for (auto* li : lines)
           delete li;
         return position;
       }
     }
 
-    for (auto *li : lines)
+    for (auto* li : lines)
       theClipper.add(li, exterior);
 
     return position;
@@ -574,7 +704,8 @@ void Shape_sphere::print(std::ostream& stream)
 }
 
 // The arcs are added in the projection with the angle step of makeRing. The maximum segment
-// length is not used, as it was not by the earlier connection of the arcs.
+// length is not used, as it was not by the earlier connection of the arcs. The input edges are
+// straight in longitude/latitude, see project().
 void Shape_sphere::clipPolygon(const OGRPolygon& thePolygon,
                                GeometryBuilder& theBuilder,
                                double /* theMaximumSegmentLength */,
@@ -582,9 +713,7 @@ void Shape_sphere::clipPolygon(const OGRPolygon& thePolygon,
 {
   try
   {
-    std::unique_ptr<OGRPolygon> projected(thePolygon.clone());
-    if (projected->transform(transformation) != OGRERR_NONE)
-      throw Fmi::Exception(BCP, "Failed to project the polygon to be clipped by a sphere");
+    std::unique_ptr<OGRPolygon> projected(project(thePolygon));
 
     GeometryBuilder builder;
     CirclePolygonClipper::clip(

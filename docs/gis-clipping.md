@@ -156,10 +156,12 @@ auto shape = std::make_shared<Fmi::Shape_circle>(centerX, centerY, radius);
 
 ### Shape_sphere
 
-Geographic circle defined by a centre in WGS84 lon/lat and a radius in metres. Internally works in the azimuthal equidistant projection centred at the centre, where the shape is a planar circle: the vertices are projected, clipped with `CirclePolygonClipper` (arcs in steps of 0.5 degrees) as straight edges in that projection, and the results projected back to geographic coordinates. The maximum segment length is not used.
+Geographic circle defined by a centre in WGS84 lon/lat and a radius in metres. Internally works in the azimuthal equidistant projection centred at the centre, where the shape is a planar circle: the vertices are projected, clipped with `CirclePolygonClipper` (arcs in steps of 0.5 degrees), and the results projected back to geographic coordinates. The maximum segment length is not used.
+
+Input edges are straight lines in longitude/latitude (as administrative borders are often drawn), not in the projection, where they are generally curved. So before clipping points are added along the edges, interpolated linearly in longitude and latitude, where an edge may cross the circle: an edge part is halved until its projected chord deviates from the projected true edge (checked at the midpoint and the quarter points) by at most a tenth of the deviation of the 0.5 degree arcs from the circle (about 1e-6 of the radius), unless it stays entirely inside or outside the circle even allowing for twice that deviation. Parts away from the circle get no points. The added points stay in the result, so the result has points near the intersections which are not in the input; they lie on the input edges, so the result is also correct when read as straight lines in longitude/latitude. An edge whose longitudes differ by more than 180 degrees goes over the antimeridian (the short way), as the straight line between the projected end points did before.
 
 ```cpp
-// Centre at Helsinki (25°E, 60°N), radius 500 km ≈ 4.5°
+// Centre at Helsinki (25°E, 60°N), radius 50 km ≈ 0.45° of latitude
 auto shape = std::make_shared<Fmi::Shape_sphere>(25.0, 60.0, 50000);
 ```
 
