@@ -464,7 +464,7 @@ void add_field_attribute(OGRFeature& feature,
       break;
     case OFTInteger64:
       item.attributes.insert(
-          make_pair(fieldname, static_cast<int>(feature.GetFieldAsInteger64(iField))));
+          make_pair(fieldname, static_cast<std::int64_t>(feature.GetFieldAsInteger64(iField))));
       break;
     case OFTReal:
     {

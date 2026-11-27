@@ -9,6 +9,7 @@
 #include <ogrsf_frmts.h>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <variant>
 
 using namespace std;
@@ -152,6 +153,54 @@ void where_clause_is_not_remembered()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+void int64_attributes()
+{
+  auto* driver = GetGDALDriverManager()->GetDriverByName("MEM");
+  if (driver == nullptr)
+    driver = GetGDALDriverManager()->GetDriverByName("Memory");
+  if (driver == nullptr)
+    TEST_FAILED("GDAL in-memory driver not available");
+
+  GDALDataPtr ds(driver->Create("postgistest64", 0, 0, 0, GDT_Unknown, nullptr),
+                 [](GDALDataset* d) { GDALClose(d); });
+  auto* layer = ds->CreateLayer("big", nullptr, wkbPoint, nullptr);
+  OGRFieldDefn big("big", OFTInteger64);
+  if (layer->CreateField(&big) != OGRERR_NONE)
+    TEST_FAILED("Failed to create the test field");
+
+  const GIntBig value = 5000000000LL;
+  auto* feature = OGRFeature::CreateFeature(layer->GetLayerDefn());
+  feature->SetField("big", value);
+  OGRPoint point(25, 60);
+  feature->SetGeometry(&point);
+  auto err = layer->CreateFeature(feature);
+  OGRFeature::DestroyFeature(feature);
+  if (err != OGRERR_NONE)
+    TEST_FAILED("Failed to create a test feature");
+
+  auto features = Fmi::PostGIS::read(nullptr, ds, "big", std::set<std::string>{"big"});
+  if (features.size() != 1)
+    TEST_FAILED("Expected 1 feature, got " + std::to_string(features.size()));
+
+  const auto result = std::visit(
+      [](const auto& v) -> std::string
+      {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_integral_v<T>)
+          return std::to_string(v);
+        else
+          return "not an integer";
+      },
+      features[0]->attributes.at("big"));
+
+  if (result != "5000000000")
+    TEST_FAILED("Expected 5000000000, got " + result);
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -162,6 +211,7 @@ class tests : public tframe::tests
   {
     TEST(null_attributes);
     TEST(where_clause_is_not_remembered);
+    TEST(int64_attributes);
   }
 
 };  // class tests

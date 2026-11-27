@@ -2,6 +2,7 @@
 
 #include <macgyver/DateTime.h>
 #include <gdal_version.h>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,7 +33,7 @@ using GDALDataPtr = std::shared_ptr<GDALDataset>;
 
 namespace Fmi
 {
-using Attribute = std::variant<int, double, std::string, Fmi::DateTime>;
+using Attribute = std::variant<int, double, std::string, Fmi::DateTime, std::int64_t>;
 
 struct Feature
 {
