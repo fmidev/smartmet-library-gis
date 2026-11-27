@@ -531,7 +531,7 @@ OGRRawPoint corner(const Rect& r, int edge, bool ccw)
 }
 
 // Move along the boundary to the given point so that no new edge is longer than the maximum
-void add_boundary_point(Points& pts, const OGRRawPoint& p, double max_length)
+void add_boundary_point(Points& pts, OGRRawPoint p, double max_length)
 {
   if (!pts.empty())
   {

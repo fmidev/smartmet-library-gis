@@ -1606,7 +1606,7 @@ Points make_star(Generator& gen)
   return pts;
 }
 
-void run(bool keep_inside, bool use_shape)
+void run(bool keep_inside, bool use_shape, double max_length = 0)
 {
   using geos::operation::overlayng::OverlayNG;
   using RandomSlivers::area;
@@ -1663,11 +1663,11 @@ void run(bool keep_inside, bool use_shape)
         ++tested;
         std::unique_ptr<OGRGeometry> output;
         if (use_shape)
-          output.reset(keep_inside ? Fmi::OGR::polyclip(input, shape)
-                                   : Fmi::OGR::polycut(input, shape));
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, shape, max_length)
+                                   : Fmi::OGR::polycut(input, shape, max_length));
         else
-          output.reset(keep_inside ? Fmi::OGR::polyclip(input, box)
-                                   : Fmi::OGR::polycut(input, box));
+          output.reset(keep_inside ? Fmi::OGR::polyclip(input, box, max_length)
+                                   : Fmi::OGR::polycut(input, box, max_length));
 
         const bool valid = (output->IsEmpty() != 0 || output->IsValid() != 0);
         if ((!valid || std::abs(area(*output) - expected) > 1e-9) && ++errors <= 5)
@@ -1698,6 +1698,48 @@ void polyclip_shape_rect_randomized()
 void polycut_shape_rect_randomized()
 {
   RandomLattice::run(false, true);
+  TEST_PASSED();
+}
+
+// The new edges along the rectangle are split by the maximum segment length
+void polyclip_shape_rect_randomized_segmented()
+{
+  RandomLattice::run(true, true, 2.5);
+  TEST_PASSED();
+}
+
+void polycut_shape_rect_randomized_segmented()
+{
+  RandomLattice::run(false, true, 2.5);
+  TEST_PASSED();
+}
+
+// The world cut along a meridian with a maximum segment length, as is done for projections
+// which are interrupted at the antimeridian. The strip cut out has practically no area.
+void polycut_shape_rect_segmented()
+{
+  using namespace Fmi;
+
+  for (double lon : {180.0, -180.0, 100.0})
+    for (double max_length : {0.5, 60.0})
+    {
+      OGRGeometry* input = nullptr;
+      const char* wkt = "POLYGON ((-180 -90,180 -90,180 90,-180 90,-180 -90))";
+      if (OGRGeometryFactory::createFromWkt(wkt, nullptr, &input) != OGRERR_NONE)
+        TEST_FAILED("Failed to parse the world");
+      std::unique_ptr<OGRGeometry> in(input);
+
+      Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(lon - 1e-6, -90, lon + 1e-6, 90);
+      std::unique_ptr<OGRGeometry> out(OGR::polycut(*in, shape, max_length));
+
+      const double area = RandomSlivers::area(*out);
+      if (std::abs(area - 64800) > 0.01)
+        TEST_FAILED("The area of the world cut at longitude " + std::to_string(lon) +
+                    " with maximum segment length " + std::to_string(max_length) + " is " +
+                    std::to_string(area) + " instead of 64800");
+      if (out->IsValid() == 0)
+        TEST_FAILED("The world cut at longitude " + std::to_string(lon) + " is not valid");
+    }
   TEST_PASSED();
 }
 
@@ -3354,6 +3396,9 @@ class tests : public tframe::tests
     TEST(polycut_shape_rect_corners);
     TEST(polyclip_shape_rect_randomized);
     TEST(polycut_shape_rect_randomized);
+    TEST(polyclip_shape_rect_randomized_segmented);
+    TEST(polycut_shape_rect_randomized_segmented);
+    TEST(polycut_shape_rect_segmented);
     TEST(polyclip_shape_rect_slivers);
     TEST(polycut_shape_rect_slivers);
     TEST(polyclip_shape_rect_spike);
