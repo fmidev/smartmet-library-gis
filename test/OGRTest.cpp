@@ -6,6 +6,7 @@
 #include "Shape_rect.h"
 #include "Shape_sphere.h"
 #include "SpatialReference.h"
+#include <fmt/format.h>
 #include <geos/geom/CoordinateSequence.h>
 #include <geos/geom/GeometryFactory.h>
 #include <geos/geom/LineString.h>
@@ -3853,6 +3854,124 @@ void polyclip_shape_sphere_long_edges()
   TEST_PASSED();
 }
 
+
+// polyclip/polycut with a sphere and a maximum segment length (degrees, the units of the
+// longitude/latitude input and output): the segments of the arcs added along the sphere must
+// be at most that long, the areas must agree with OGR Intersection/Difference in
+// longitude/latitude against the circle as a 3600 vertex polygon projected back from the
+// azimuthal equidistant plane. The 0.5 degree arcs of r 50 km are up to 0.008 degrees long.
+
+void polyclip_shape_sphere_segment_length()
+{
+  const double r = 50000;
+  const double limit = 0.002;
+  Fmi::Shape_sptr shape = std::make_shared<Fmi::Shape_sphere>(25, 60, r);
+
+  OGRSpatialReference latlon;
+  latlon.importFromEPSG(4326);
+  latlon.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  OGRSpatialReference ae;
+  ae.SetAE(60, 25, 0, 0);
+  ae.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  std::unique_ptr<OGRCoordinateTransformation> to_latlon(
+      OGRCreateCoordinateTransformation(&ae, &latlon));
+
+  auto* ring = new OGRLinearRing;
+  for (int i = 0; i < 3600; i++)
+  {
+    double x = r * cos(2 * M_PI * i / 3600);
+    double y = r * sin(2 * M_PI * i / 3600);
+    to_latlon->Transform(1, &x, &y);
+    ring->addPoint(x, y);
+  }
+  ring->closeRings();
+  OGRPolygon circle;
+  circle.addRingDirectly(ring);
+  const double tolerance = 1e-4 * circle.get_Area();
+
+  std::string errors;
+  auto check = [&](const std::string& what,
+                   const double box[4],
+                   OGRGeometry* result,
+                   const OGRGeometry* expected)
+  {
+    std::unique_ptr<OGRGeometry> got(result);
+    std::unique_ptr<const OGRGeometry> ref(expected);
+    const double a = (got ? RandomSlivers::area(*got) : 0);
+    const double b = RandomSlivers::area(*ref);
+    if (std::abs(a - b) > tolerance)
+      errors += "\n\t" + what + ": area " + std::to_string(a) + ", expected " + std::to_string(b);
+    if (!got)
+      return;
+
+    // The longest segment not on an edge of the input box (the intersections are on the edges
+    // within the accuracy of following them in the projection, about 1e-6 of the radius)
+    double longest = 0;
+    std::string worst;
+    auto on_edge = [&](double x1, double y1, double x2, double y2)
+    {
+      for (int i = 0; i < 2; i++)
+      {
+        const double x = box[2 * i], y = box[2 * i + 1];
+        if ((std::abs(x1 - x) < 1e-5 && std::abs(x2 - x) < 1e-5) ||
+            (std::abs(y1 - y) < 1e-5 && std::abs(y2 - y) < 1e-5))
+          return true;
+      }
+      return false;
+    };
+    auto scan = [&](const OGRLinearRing* lr)
+    {
+      for (int i = 1, n = lr->getNumPoints(); i < n; i++)
+      {
+        const double x1 = lr->getX(i - 1), y1 = lr->getY(i - 1);
+        const double x2 = lr->getX(i), y2 = lr->getY(i);
+        if (!on_edge(x1, y1, x2, y2) && std::hypot(x2 - x1, y2 - y1) > longest)
+        {
+          longest = std::hypot(x2 - x1, y2 - y1);
+          worst = fmt::format("{:.12f} {:.12f},{:.12f} {:.12f}", x1, y1, x2, y2);
+        }
+      }
+    };
+    auto scan_polygon = [&](const OGRPolygon* p)
+    {
+      scan(p->getExteriorRing());
+      for (int i = 0, n = p->getNumInteriorRings(); i < n; i++)
+        scan(p->getInteriorRing(i));
+    };
+    if (const auto* p = dynamic_cast<const OGRPolygon*>(got.get()))
+      scan_polygon(p);
+    else if (const auto* c = dynamic_cast<const OGRGeometryCollection*>(got.get()))
+    {
+      for (int i = 0, n = c->getNumGeometries(); i < n; i++)
+        if (const auto* q = dynamic_cast<const OGRPolygon*>(c->getGeometryRef(i)))
+          scan_polygon(q);
+    }
+    if (longest > limit)
+      errors += "\n\t" + what + ": arc segment of " + std::to_string(longest) + " degrees (" +
+                worst + "), limit " + std::to_string(limit);
+  };
+
+  // A box crossing the circle at 24.5E, and one containing the whole circle
+  const double boxes[2][4] = {{24.5, 59, 27, 61}, {20, 55, 30, 65}};
+  for (const auto& b : boxes)
+  {
+    OGRPolygon box;
+    auto* shell = new OGRLinearRing;
+    shell->addPoint(b[0], b[1]);
+    shell->addPoint(b[0], b[3]);
+    shell->addPoint(b[2], b[3]);
+    shell->addPoint(b[2], b[1]);
+    shell->addPoint(b[0], b[1]);
+    box.addRingDirectly(shell);
+    const std::string name = fmt::format("box {} {} {} {}", b[0], b[1], b[2], b[3]);
+    check("polyclip " + name, b, Fmi::OGR::polyclip(box, shape, limit), box.Intersection(&circle));
+    check("polycut " + name, b, Fmi::OGR::polycut(box, shape, limit), box.Difference(&circle));
+  }
+
+  if (!errors.empty())
+    TEST_FAILED(errors);
+  TEST_PASSED();
+}
 // Test driver
 class tests : public tframe::tests
 {
@@ -3899,6 +4018,7 @@ class tests : public tframe::tests
     TEST(polycut_shape_sphere_randomized);
     TEST(lineclip_shape_circle_randomized);
     TEST(polyclip_shape_sphere_long_edges);
+    TEST(polyclip_shape_sphere_segment_length);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);

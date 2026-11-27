@@ -703,21 +703,49 @@ void Shape_sphere::print(std::ostream& stream)
   }
 }
 
-// The arcs are added in the projection with the angle step of makeRing. The maximum segment
-// length is not used, as it was not by the earlier connection of the arcs. The input edges are
-// straight in longitude/latitude, see project().
+// The arcs are added in the projection with the angle step of makeRing, or a smaller one if a
+// maximum segment length is given: it is in degrees, the units of the input and the result, and
+// the arc segments must be at most that long in longitude/latitude after the projection back.
+// The input edges are straight in longitude/latitude, see project().
 void Shape_sphere::clipPolygon(const OGRPolygon& thePolygon,
                                GeometryBuilder& theBuilder,
-                               double /* theMaximumSegmentLength */,
+                               double theMaximumSegmentLength,
                                bool keep_inside) const
 {
   try
   {
     std::unique_ptr<OGRPolygon> projected(project(thePolygon));
 
+    double step = itsBorderAngleStep;
+    if (theMaximumSegmentLength > 0)
+    {
+      // The largest length in longitude/latitude of the circle per radian, sampled at the
+      // default step. A chord is at most as long as its arc, which is at most this rate times
+      // the angle; the rate changes little within a step, so a 10% margin covers sampling.
+      const int n = static_cast<int>(std::lround(2 * PI / itsBorderAngleStep));
+      std::vector<double> x(n + 1);
+      std::vector<double> y(n + 1);
+      for (int i = 0; i <= n; i++)
+      {
+        x[i] = itsXX + itsRadius * cos(2 * PI * i / n);
+        y[i] = itsYY + itsRadius * sin(2 * PI * i / n);
+      }
+      if (reverseTransformation->Transform(n + 1, x.data(), y.data()) == 0)
+        throw Fmi::Exception(BCP, "Failed to project the sphere back to longitude/latitude");
+      double rate = 0;
+      for (int i = 0; i < n; i++)
+      {
+        double dx = std::abs(x[i + 1] - x[i]);
+        if (dx > 180)
+          dx = 360 - dx;
+        rate = std::max(rate, std::hypot(dx, y[i + 1] - y[i]) / (2 * PI / n));
+      }
+      if (rate > 0)
+        step = std::min(step, 0.9 * theMaximumSegmentLength / rate);
+    }
+
     GeometryBuilder builder;
-    CirclePolygonClipper::clip(
-        *projected, builder, itsXX, itsYY, itsRadius, itsBorderAngleStep, 0, keep_inside);
+    CirclePolygonClipper::clip(*projected, builder, itsXX, itsYY, itsRadius, step, 0, keep_inside);
     std::unique_ptr<OGRGeometry> result(builder.build());
     if (result == nullptr || result->IsEmpty() != 0)
       return;
