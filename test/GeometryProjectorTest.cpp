@@ -2549,6 +2549,229 @@ TEST(GeometryProjectorTests, WorldPolygon_CylindricalProjections_SmallerBboxIsNo
   }
 }
 
+// The clipped polygon must be that of the general overlay of the projected polygon and the
+// box as an ordinary polygon (OGRGeometry::Intersection), and valid. The equidistant
+// cylindrical projection is linear, hence projecting the vertices only is exact.
+namespace
+{
+// An overlay may also return the points and lines where the polygons touch
+double polygonArea(const OGRGeometry* g)
+{
+  if (!g || g->IsEmpty())
+    return 0.0;
+  const auto t = wkbFlatten(g->getGeometryType());
+  if (t == wkbPolygon)
+    return g->toPolygon()->get_Area();
+  if (t != wkbMultiPolygon && t != wkbGeometryCollection)
+    return 0.0;
+  double area = 0.0;
+  const auto* collection = g->toGeometryCollection();
+  for (int i = 0; i < collection->getNumGeometries(); ++i)
+    area += polygonArea(collection->getGeometryRef(i));
+  return area;
+}
+
+struct OverlayComparison
+{
+  OverlayComparison()
+      : wgs84(makeSRS(4326)),
+        target(makeSRSFromProj4("+proj=eqc +datum=WGS84 +units=m")),
+        ct(OGRCreateCoordinateTransformation(&wgs84, &target)),
+        projector(&wgs84, &target)
+  {
+    // The box is 0...10 degrees
+    double x[2] = {0, 10};
+    double y[2] = {0, 10};
+    ct->Transform(2, x, y);
+    projector.setProjectedBounds(x[0], y[0], x[1], y[1]);
+    projector.setDensifyResolutionKm(0);
+    projector.setJumpThreshold(1e30);
+
+    auto* ring = new OGRLinearRing;
+    ring->addPoint(x[0], y[0]);
+    ring->addPoint(x[1], y[0]);
+    ring->addPoint(x[1], y[1]);
+    ring->addPoint(x[0], y[1]);
+    ring->addPoint(x[0], y[0]);
+    box.addRingDirectly(ring);
+    boxArea = box.get_Area();
+  }
+
+  // Empty string if the result is correct, otherwise a description of the problem
+  std::string check(const std::string& wkt)
+  {
+    OGRGeometry* geom = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt.c_str(), nullptr, &geom) != OGRERR_NONE)
+      return "failed to parse " + wkt;
+    std::unique_ptr<OGRGeometry> input(geom);
+
+    std::unique_ptr<OGRGeometry> projected(input->clone());
+    projected->transform(ct.get());
+    std::unique_ptr<OGRGeometry> expected(projected->Intersection(&box));
+
+    auto out = projector.projectGeometry(input.get());
+
+    if (!expected)
+      return wkt + ": no reference result";
+    const double area1 = polygonArea(expected.get());
+    const double area2 = polygonArea(out.get());
+    if (std::abs(area1 - area2) > 1e-9 * boxArea)
+      return wkt + ": expected " + std::to_string(100 * area1 / boxArea) + " % of the box, got " +
+             std::to_string(100 * area2 / boxArea) + " %";
+    if (out && !out->IsEmpty() && !out->IsValid())
+      return wkt + ": the result is not valid";
+    return {};
+  }
+
+  OGRSpatialReference wgs84;
+  OGRSpatialReference target;
+  std::unique_ptr<OGRCoordinateTransformation> ct;
+  Fmi::GeometryProjector projector;
+  OGRPolygon box;
+  double boxArea = 0;
+};
+}  // namespace
+
+TEST(GeometryProjectorTests, PolygonTouchingBoxBoundary_MatchesGeneralOverlay)
+{
+  static GdalInitGuard guard;
+  GdalErrorSilencer silence;
+  OverlayComparison cmp;
+
+  const char* cases[] = {
+      // a hole outside the box with an edge along the box edge: the whole box was added
+      "POLYGON ((1 9,0 9,-1 10,-2 10,-2 9,-2 7,-1 7,1 7,1 9),(0 8,-1 8,-1 9,0 9,0 8))",
+      "POLYGON ((2 0,0 2,-2 1,-3 -2,0 -3,2 0),(0 0,-1 1,0 2,0 1,0 0))",
+      "POLYGON ((2 2,0 3,-2 4,-3 2,-2 0,1 0,2 2),(0 1,-1 2,-1 3,0 3,1 2,0 1))",
+      "POLYGON ((5 7,0 10,-6 7,0 2,5 7),(1 8,0 8,-1 9,0 10,1 9,1 8))",
+      ("POLYGON ((3 5,3 6,1 8,0 6,-2 7,-1 5,-2 3,-1 1,2 1,3 3,3 5),(0 5,-1 6,0 6,0 5),"
+       "(-1 3,-1 4,0 3,-1 3))"),
+      "POLYGON ((15 7,13 15,5 14,-3 12,-2 3,5 -2,10 3,15 7),(10 3,6 4,7 8,9 8,11 7,10 3))",
+      "POLYGON ((4 12,4 16,1 23,-5 19,-8 14,-8 10,-4 7,0 6,8 4,4 12),(2 7,-1 10,2 13,5 10,2 7))",
+      "POLYGON ((2 5,0 7,-2 10,-7 11,-8 7,-7 3,-5 0,-1 -4,0 2,2 5),(0 2,-3 3,-3 6,-1 5,0 4,0 2))",
+      "POLYGON ((4 8,-4 12,-4 5,4 8),(1 8,-1 8,-1 9,-1 10,0 10,1 9,1 8))",
+      // a hole with an edge along the box edge was returned as a hole sharing the edge
+      "POLYGON ((6 1,9 6,3 7,-1 8,-3 4,-5 1,-3 -2,0 -4,3 -4,7 -3,6 1),(2 0,0 1,0 4,2 4,5 3,2 0))",
+      "POLYGON ((7 0,6 2,3 3,1 0,4 -2,6 -2,7 0),(4 0,4 1,5 0,4 0))",
+      // a polygon outside the box with an edge along the box edge gave a polygon without area
+      "POLYGON ((9 -1,8 0,7 0,6 0,6 -2,7 -2,8 -2,9 -1))",
+      // a ring touching the box edge twice from the inside was returned touching itself
+      "POLYGON ((4 -1,4 1,2 0,1 1,0 0,0 -1,1 -2,2 -2,4 -2,4 -1))",
+      // edges through a corner of the box
+      "POLYGON ((4 4,-1 8,-4 4,-1 -1,4 4))",
+      "POLYGON ((13 11,11 13,9 11,11 9,13 11))",
+      "POLYGON ((19 11,13 18,9 11,13 7,19 11))",
+      // an edge of the exterior and a vertex of a hole at the same point of the box edge
+      "POLYGON ((12 5,11 9,5 11,3 5,7 1,11 1,12 5),(8 7,7 6,5 7,6 9,7 10,8 10,10 9,8 7))",
+      "POLYGON ((16 -3,11 4,5 8,0 2,-10 2,-4 -5,-2 -12,4 -11,10 -9,16 -3),(1 -2,-3 -1,-1 1,1 3,3 1,1 -2))"};
+
+  for (const char* wkt : cases)
+  {
+    const auto problem = cmp.check(wkt);
+    EXPECT_TRUE(problem.empty()) << problem;
+  }
+}
+
+TEST(GeometryProjectorTests, RandomLatticePolygons_MatchGeneralOverlay)
+{
+  static GdalInitGuard guard;
+  GdalErrorSilencer silence;
+  OverlayComparison cmp;
+
+  // Star shaped rings with integer coordinates, so that vertices and edges on the box
+  // edges and at the corners are common
+
+  unsigned int state = 12345;
+  const auto random = [&state](int n)
+  {
+    state = state * 1664525U + 1013904223U;
+    return static_cast<int>((state >> 8) % static_cast<unsigned int>(n));
+  };
+
+  const auto star = [&random](double cx, double cy, double r, int n, bool cw)
+  {
+    std::vector<std::pair<double, double>> pts;
+    for (int i = 0; i < n; i++)
+    {
+      const double angle = 2 * M_PI * i / n;
+      const double radius = r * (40 + random(61)) / 100.0;
+      // adding zero turns a negative zero into a positive one
+      const std::pair<double, double> p(std::round(cx + radius * std::cos(angle)) + 0.0,
+                                        std::round(cy + radius * std::sin(angle)) + 0.0);
+      if (pts.empty() || pts.back() != p)
+        pts.push_back(p);
+    }
+    if (pts.size() > 1 && pts.front() == pts.back())
+      pts.pop_back();
+    if (cw)
+      std::reverse(pts.begin(), pts.end());
+    std::string wkt = "(";
+    for (const auto& p : pts)
+      wkt += std::to_string(static_cast<int>(p.first)) + " " +
+             std::to_string(static_cast<int>(p.second)) + ",";
+    wkt += std::to_string(static_cast<int>(pts.front().first)) + " " +
+           std::to_string(static_cast<int>(pts.front().second)) + ")";
+    return wkt;
+  };
+
+  const auto parse = [](const std::string& wkt)
+  {
+    OGRGeometry* geom = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt.c_str(), nullptr, &geom) != OGRERR_NONE)
+      geom = nullptr;
+    return std::unique_ptr<OGRGeometry>(geom);
+  };
+
+  const auto valid = [&parse](const std::string& wkt)
+  {
+    auto g = parse(wkt);
+    return g && g->IsValid() != 0;
+  };
+
+  // The rings may not touch each other: a hole touching both the exterior and the box edge
+  // would divide the clipped polygon into two, which the clipping does not do
+  const auto separate = [&parse](const std::string& polygon, const std::string& hole)
+  {
+    auto p = parse(polygon);
+    auto h = parse("POLYGON (" + hole + ")");
+    if (!p || !h)
+      return false;
+    std::unique_ptr<OGRGeometry> boundary(p->Boundary());
+    return boundary && h->Intersects(boundary.get()) == 0;
+  };
+
+  int tested = 0;
+  int failures = 0;
+  for (int i = 0; i < 6000; i++)
+  {
+    const double cx = random(17) - 3;
+    const double cy = random(17) - 3;
+    const double r = 2 + random(13);
+    std::string wkt = "POLYGON (" + star(cx, cy, r, 3 + random(8), false);
+    if (!valid(wkt + ")"))
+      continue;
+    const int holes = random(3);
+    for (int h = 0; h < holes; h++)
+    {
+      const double hx = cx + (random(101) - 50) * r / 100;
+      const double hy = cy + (random(101) - 50) * r / 100;
+      const double hr = (50 + random(51)) * r / 200;
+      const std::string hole = star(hx, hy, hr, 3 + random(6), true);
+      const std::string candidate = wkt + "," + hole;
+      if (valid(candidate + ")") && separate(wkt + ")", hole))
+        wkt = candidate;
+    }
+    wkt += ")";
+
+    ++tested;
+    const auto problem = cmp.check(wkt);
+    if (!problem.empty() && ++failures <= 10)
+      ADD_FAILURE() << problem;
+  }
+  EXPECT_EQ(failures, 0) << failures << " of " << tested << " polygons failed";
+  EXPECT_GT(tested, 3000);
+}
+
 int main(int argc, char** argv)
 {
   // Clear the SpatialReference/PROJ-backed caches before unordered static

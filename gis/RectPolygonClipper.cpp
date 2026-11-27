@@ -297,6 +297,14 @@ class PieceBuilder
     return (itsPieces.size() > itsFirst ? RingStatus::Parts : RingStatus::NoParts);
   }
 
+  // The end of a line which is not a ring: a part with a loose end cannot be connected
+  void finish_line()
+  {
+    itsOpen = false;
+    if (itsPieces.size() > itsFirst && itsPieces[itsFirst].free_start)
+      itsPieces.erase(itsPieces.begin() + static_cast<std::ptrdiff_t>(itsFirst));
+  }
+
  private:
   std::vector<Piece>& itsPieces;
   std::size_t itsFirst;
@@ -648,6 +656,14 @@ struct Rings
       holes.push_back(std::move(ring));
   }
 
+  // A ring whose kind is known
+  void add(Points pts, bool exterior)
+  {
+    if ((signed_area(pts) > 0) != exterior)
+      std::reverse(pts.begin(), pts.end());
+    add(std::move(pts));
+  }
+
   std::vector<RingPtr> exteriors;
   std::vector<RingPtr> holes;
 };
@@ -718,15 +734,17 @@ bool has_repeated_points(const Points& pts, const std::vector<Span>& spans, cons
   return std::adjacent_find(candidates.begin(), candidates.end(), same) != candidates.end();
 }
 
-void add_connected_ring(const Points& pts,
-                        const std::vector<Span>& spans,
-                        const Rect& r,
-                        Rings& rings)
+void add_connected_ring(
+    const Points& pts, const std::vector<Span>& spans, const Rect& r, Rings& rings, bool exterior)
 {
   // Quick exit for the common case of no repeated points
   if (!has_repeated_points(pts, spans, r))
   {
-    rings.add(pts);
+    // A ring broken by a projection may intersect itself, and may then seem to be a hole
+    if (exterior)
+      rings.add(pts, true);
+    else
+      rings.add(pts);
     return;
   }
 
@@ -811,11 +829,161 @@ Points box_points(const Rect& r, bool ccw, double max_length)
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief Move the ends of the parts which are within a tolerance of each other to the same point
+ *
+ * The order of the ends of the parts at the same point of the boundary is that of their
+ * directions. The coordinates of projected rings are however not exact: an edge and a vertex
+ * of another ring which were at the same point of the boundary before the projection are
+ * not quite there after it, and their order would be decided by the rounding errors.
+ */
+// ----------------------------------------------------------------------
+
+// Returns true if a part which was removed since its ends became the same point had the
+// rectangle on its left hand side. If no parts are left, the rectangle is then inside the
+// polygon.
+
+bool unify_ends(std::vector<Piece>& pieces, const Rect& r, double tolerance)
+{
+  struct End
+  {
+    double s;  // distance along the boundary counter-clockwise from the bottom left corner
+    std::size_t piece;
+    bool start;
+  };
+
+  const double w = r.xmax - r.xmin;
+  const double h = r.ymax - r.ymin;
+  const double perimeter = 2 * (w + h);
+
+  const auto distance = [&r, w, h](const Crossing& c)
+  {
+    const auto pos = make_position(r, c, 1, 1, true);
+    switch (pos.edge)
+    {
+      case Bottom:
+        return c.x - r.xmin;
+      case Right:
+        return w + (c.y - r.ymin);
+      case Top:
+        return w + h + (r.xmax - c.x);
+      default:
+        return 2 * w + h + (r.ymax - c.y);
+    }
+  };
+
+  std::vector<End> ends;
+  ends.reserve(2 * pieces.size());
+  for (std::size_t i = 0; i < pieces.size(); i++)
+  {
+    ends.push_back({distance(pieces[i].start), i, true});
+    ends.push_back({distance(pieces[i].end), i, false});
+  }
+  if (ends.size() < 2)
+    return false;
+
+  // The parts which go around the boundary from their end to their start the long way
+  std::vector<bool> surrounds(pieces.size(), false);
+  for (std::size_t i = 0; i < pieces.size(); i++)
+  {
+    double d = ends[2 * i].s - ends[2 * i + 1].s;
+    if (d < 0)
+      d += perimeter;
+    surrounds[i] = (d > perimeter / 2);
+  }
+
+  std::stable_sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.s < b.s; });
+
+  // Begin from the first end after a gap so that a group of ends at the bottom left corner
+  // is not handled in two parts
+  std::size_t first = 0;
+  for (std::size_t i = 0; i < ends.size(); i++)
+  {
+    const auto& prev = ends[(i + ends.size() - 1) % ends.size()];
+    double gap = ends[i].s - prev.s;
+    if (i == 0)
+      gap += perimeter;
+    if (gap > tolerance)
+    {
+      first = i;
+      break;
+    }
+  }
+  std::rotate(ends.begin(), ends.begin() + static_cast<std::ptrdiff_t>(first), ends.end());
+
+  const auto crossing = [&pieces](const End& e) -> Crossing&
+  { return (e.start ? pieces[e.piece].start : pieces[e.piece].end); };
+
+  const auto gap = [perimeter](const End& a, const End& b)
+  {
+    const double d = b.s - a.s;
+    return (d < 0 ? d + perimeter : d);
+  };
+
+  bool moved = false;
+
+  for (std::size_t i = 0; i < ends.size();)
+  {
+    std::size_t j = i + 1;
+    while (j < ends.size() && gap(ends[i], ends[j]) <= tolerance)
+      ++j;
+
+    if (j - i > 1)
+    {
+      // A vertex on the boundary is preferred to a calculated intersection
+      std::size_t best = i;
+      for (std::size_t k = i; k < j; k++)
+        if (crossing(ends[k]).side == NoSide)
+        {
+          best = k;
+          break;
+        }
+      const Crossing c = crossing(ends[best]);
+      for (std::size_t k = i; k < j; k++)
+      {
+        auto& other = crossing(ends[k]);
+        if (other.x == c.x && other.y == c.y && other.lo == c.lo && other.side == c.side)
+          continue;
+        other = c;
+        auto& pts = pieces[ends[k].piece].pts;
+        (ends[k].start ? pts.front() : pts.back()) = OGRRawPoint(c.x, c.y);
+        moved = true;
+      }
+    }
+    i = j;
+  }
+
+  if (!moved)
+    return false;
+
+  // A part may have lost its extent
+  bool surrounded = false;
+  std::vector<Piece> kept;
+  kept.reserve(pieces.size());
+  for (std::size_t i = 0; i < pieces.size(); i++)
+  {
+    auto& pts = pieces[i].pts;
+    pts.erase(std::unique(pts.begin(), pts.end(), same), pts.end());
+    if (pts.size() >= 2)
+      kept.push_back(std::move(pieces[i]));
+    else if (surrounds[i])
+      surrounded = true;
+  }
+  pieces = std::move(kept);
+  return surrounded;
+}
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Connect the parts into rings along the boundary
  */
 // ----------------------------------------------------------------------
 
-void connect(std::vector<Piece>& pieces, const Rect& r, bool ccw, double max_length, Rings& rings)
+void connect(std::vector<Piece>& pieces,
+             const Rect& r,
+             bool ccw,
+             double max_length,
+             Rings& rings,
+             bool projected = false)
 {
   struct Event
   {
@@ -841,6 +1009,33 @@ void connect(std::vector<Piece>& pieces, const Rect& r, bool ccw, double max_len
 
   std::stable_sort(
       events.begin(), events.end(), [](const Event& a, const Event& b) { return a.pos < b.pos; });
+
+  // A part which begins where another one ends and in the same direction leaves nothing
+  // between them. With inexact coordinates the directions are not quite the same, and their
+  // order might say that everything else is between them instead. This happens when a
+  // projection collapses a ring into a line which is traversed there and back.
+
+  if (projected)
+  {
+    const double angle_tolerance = 1e-9;
+
+    bool swapped = true;
+    for (std::size_t round = 0; swapped && round < events.size(); round++)
+    {
+      swapped = false;
+      for (std::size_t i = 1; i < events.size(); i++)
+      {
+        auto& a = events[i - 1];
+        auto& b = events[i];
+        if (a.start && !b.start && a.pos.edge == b.pos.edge && a.pos.hi == b.pos.hi &&
+            a.pos.lo == b.pos.lo && std::fabs(a.pos.angle - b.pos.angle) <= angle_tolerance)
+        {
+          std::swap(a, b);
+          swapped = true;
+        }
+      }
+    }
+  }
 
   // The end of a part is connected to the next start of a part
 
@@ -915,7 +1110,7 @@ void connect(std::vector<Piece>& pieces, const Rect& r, bool ccw, double max_len
     if (!same(pts.front(), pts.back()))
       pts.push_back(pts.front());
 
-    add_connected_ring(pts, spans, r, rings);
+    add_connected_ring(pts, spans, r, rings, projected);
   }
 }
 
@@ -976,6 +1171,164 @@ void build(GeometryBuilder& builder, Rings& rings)
 }
 
 }  // namespace
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief Connecting runs clipped by the caller
+ */
+// ----------------------------------------------------------------------
+
+class RectPolygonClipper::RunConnector::Impl
+{
+ public:
+  Rect rect{0, 0, 0, 0};
+  std::vector<Piece> pieces;
+  Rings rings;
+  int ring = 0;                 // counter for the runs
+  bool covered = false;         // the rectangle is inside the exterior
+  double tolerance = 0;         // the ends of the parts this close are at the same point
+  bool exterior_parts = false;  // the exterior goes through the rectangle
+};
+
+RectPolygonClipper::RunConnector::RunConnector(
+    double theXMin, double theYMin, double theXMax, double theYMax, double theTolerance)
+    : itsImpl(new Impl)
+{
+  itsImpl->rect = Rect{theXMin, theYMin, theXMax, theYMax};
+  itsImpl->tolerance = theTolerance;
+}
+
+RectPolygonClipper::RunConnector::~RunConnector() = default;
+
+void RectPolygonClipper::RunConnector::addRectangle()
+{
+  itsImpl->covered = true;
+}
+
+bool RectPolygonClipper::RunConnector::addRun(const OGRLineString& theRun, bool exterior)
+{
+  try
+  {
+    // The rectangle cannot be inside a run without an extent
+
+    const int n = theRun.getNumPoints();
+    if (n < 2)
+      return true;
+
+    auto& impl = *itsImpl;
+    const Rect& r = impl.rect;
+
+    Points pts(n);
+    theRun.getPoints(pts.data());
+    pts.erase(std::unique(pts.begin(), pts.end(), same), pts.end());
+
+    if (pts.size() < 2)
+      return true;
+
+    const auto first = impl.pieces.size();
+    const int id = impl.ring++;
+
+    if (same(pts.front(), pts.back()))
+    {
+      if (pts.size() < 4)
+        return true;
+
+      // A ring which does not go outside the rectangle is kept as it is, and its kind is
+      // trusted instead of its orientation, which a projection may have changed. Should
+      // the ring touch the boundary and be oriented as expected, it is however connected
+      // along the boundary like the rings which go outside, to get a valid result.
+
+      const auto is_outside = [&r](const OGRRawPoint& p) { return outside(r, p); };
+      const auto is_inside = [&r](const OGRRawPoint& p) { return strictly_inside(r, p); };
+
+      const bool oriented = ((signed_area(pts) > 0) == exterior);
+
+      if (std::all_of(pts.begin(), pts.end(), is_inside) ||
+          (!oriented && std::none_of(pts.begin(), pts.end(), is_outside)))
+      {
+        impl.rings.add(std::move(pts), exterior);
+        return true;
+      }
+
+      Points whole;
+      const auto status = make_pieces(pts, id, r, true, impl.pieces, whole);
+      if (status == RingStatus::Whole)
+      {
+        impl.rings.add(std::move(whole), exterior);
+        return true;
+      }
+    }
+    else
+    {
+      PieceBuilder builder(impl.pieces);
+      for (std::size_t i = 1; i < pts.size(); i++)
+        clip_segment(r, pts[i - 1], pts[i], builder);
+      builder.finish_line();
+      for (auto i = first; i < impl.pieces.size(); i++)
+        impl.pieces[i].ring = id;
+    }
+
+    // Only a ring can have the rectangle inside it
+    if (impl.pieces.size() == first)
+      return !same(pts.front(), pts.back());
+
+    if (exterior)
+      impl.exterior_parts = true;
+    return true;
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
+
+void RectPolygonClipper::RunConnector::build(GeometryBuilder& theBuilder,
+                                             double theMaximumSegmentLength)
+{
+  try
+  {
+    auto& impl = *itsImpl;
+    const Rect& r = impl.rect;
+
+    if (!(r.xmin < r.xmax && r.ymin < r.ymax))
+      return;
+
+    if (impl.covered || impl.exterior_parts)
+    {
+      const bool had_parts = !impl.pieces.empty();
+      bool surrounded = false;
+      if (impl.tolerance > 0)
+        surrounded = unify_ends(impl.pieces, r, impl.tolerance);
+
+      if (impl.pieces.empty())
+      {
+        // Either nothing went through the boundary, or only parts cutting a corner by less
+        // than the tolerance did
+        if (had_parts ? surrounded : impl.covered)
+          impl.rings.add(box_points(r, true, theMaximumSegmentLength));
+      }
+      else
+        connect(impl.pieces,
+                r,
+                true,
+                theMaximumSegmentLength,
+                impl.rings,
+                /* projected = */ true);
+    }
+
+    // Otherwise the exterior is inside the rectangle or missing, and no hole can go through
+    // the boundary of the rectangle
+
+    Fmi::build(theBuilder, impl.rings);
+
+    impl.pieces.clear();
+    impl.rings = Rings();
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
 
 void RectPolygonClipper::clip(const OGRPolygon& thePolygon,
                               GeometryBuilder& theBuilder,

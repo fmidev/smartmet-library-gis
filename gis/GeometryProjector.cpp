@@ -1,10 +1,9 @@
 // GeometryProjector.cpp
 
 #include "GeometryProjector.h"
-#include "Box.h"
 #include "GdalError.h"
 #include "GeometryBuilder.h"
-#include "RectClipper.h"
+#include "RectPolygonClipper.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -330,12 +329,12 @@ bool breakRunAtJump(double x0,
   //     world ring is a single undensified segment spanning the full projection
   //     width.  When the user-supplied box is larger than the natural projection
   //     extent, both endpoints are inside the box — the segment must be kept or
-  //     the ring breaks into interior-endpoint fragments RectClipper cannot
+  //     the ring breaks into interior-endpoint fragments the connector cannot
   //     reconnect (pre-fix: only the leftmost meridian remained).
   //   • Collignon / equidistant-conic: the south-pole segment extends well
   //     outside the x extent of the box.  Both endpoints are outside the x
   //     bounds, but the segment CROSSES the box.  LB clipping produces a valid
-  //     horizontal south-pole chord — without it, RectClipper traces the bottom
+  //     horizontal south-pole chord — without it, the connector traces the bottom
   //     box boundary instead (pre-fix: "leaking at the bottom").
   // For non-finite segments (genuine PROJ failures) we must still break.
   if (mergeCyclicRuns && std::isfinite(segLen))
@@ -674,7 +673,7 @@ void extendEndpointToBound(std::unique_ptr<OGRLineString>& run,
 // Extend open-run endpoints to the box boundary when they are interior points
 // rather than on a box edge.  This happens for projections (e.g. cass) where
 // failures at extreme lat/lon leave the surviving segment endpoints inside the
-// box.  Without extension, connectLines() cannot close such a linestring and
+// box.  Without extension, such a linestring cannot be connected along the boundary and
 // throws "Stuck, discarding ring".
 void extendOpenRuns(LineStrings& clippedRuns, const ProjectionBoundary& b, double tol, double eps)
 {
@@ -704,43 +703,100 @@ void extendOpenRuns(LineStrings& clippedRuns, const ProjectionBoundary& b, doubl
   }
 }
 
-// Pass the open runs as linestrings and the closed ones as rings to the clipper
-void addRunsToClipper(const LineStrings& clippedRuns, bool isExterior, Fmi::RectClipper& clipper)
+bool isClosedRun(const OGRLineString& run)
 {
-  for (auto& run : clippedRuns)
+  const int n = run.getNumPoints();
+  return n >= 4 && run.getX(0) == run.getX(n - 1) && run.getY(0) == run.getY(n - 1);
+}
+
+// True if the ring encloses no area compared to its length, as when a line is traversed
+// there and back
+bool isCollapsedRing(const OGRLineString& ring)
+{
+  const int n = ring.getNumPoints();
+  if (n < 4)
+    return true;
+
+  const double x0 = ring.getX(0);
+  const double y0 = ring.getY(0);
+  double area = 0.0;
+  double length = 0.0;
+  for (int i = 1; i < n; i++)
   {
-    if (!run || run->getNumPoints() < 2)
-      continue;
+    const double x1 = ring.getX(i - 1) - x0;
+    const double y1 = ring.getY(i - 1) - y0;
+    const double x2 = ring.getX(i) - x0;
+    const double y2 = ring.getY(i) - y0;
+    area += x1 * y2 - x2 * y1;
+    length += std::hypot(x2 - x1, y2 - y1);
+  }
+  return std::abs(area) <= 1e-12 * length * length;
+}
 
-    const int n = run->getNumPoints();
-    const bool isOpen = (run->getX(0) != run->getX(n - 1) || run->getY(0) != run->getY(n - 1));
-
-#if 0
-    std::cerr << (isExterior ? "  exterior" : "  interior") << " run: pts=" << n
-              << " isOpen=" << isOpen << " front=(" << run->getX(0) << "," << run->getY(0) << ")"
-              << " back=(" << run->getX(n - 1) << "," << run->getY(n - 1) << ")\n";
-#endif
-
-    if (isOpen)
+// Remove the vertices which are within eps of the previous one. The ring stays closed.
+void removeDuplicateVertices(OGRLineString& ring, double eps)
+{
+  const int n = ring.getNumPoints();
+  OGRLineString out;
+  for (int i = 0; i < n; i++)
+  {
+    const OGRPoint p(ring.getX(i), ring.getY(i));
+    if (i == n - 1 && out.getNumPoints() > 1)
     {
-      // Genuinely clipped by boundary - pass as linestring
-      auto* line = run->clone();
-      if (isExterior)
-        clipper.addExterior(line);
+      // The last point is that of the first one
+      const int m = out.getNumPoints();
+      if (nearlyEqual(out.getX(m - 1), p.getX(), eps) &&
+          nearlyEqual(out.getY(m - 1), p.getY(), eps))
+        out.setPoint(m - 1, p.getX(), p.getY());
       else
-        clipper.addInterior(line);
+        out.addPoint(&p);
     }
     else
-    {
-      // Naturally closed ring - pass directly as ring
-      auto* ring = new OGRLinearRing;
-      ring->addSubLineString(run.get());
-      if (isExterior)
-        clipper.addExterior(ring);
-      else
-        clipper.addInterior(ring);
-    }
+      appendPointIfDifferent(out, p, eps);
   }
+  if (out.getNumPoints() != n)
+    ring = out;
+}
+
+bool isInsideBox(const OGRLineString& ring, const ProjectionBoundary& b)
+{
+  for (int i = 0, n = ring.getNumPoints(); i < n; i++)
+    if (!pointInBounds(ring.getX(i), ring.getY(i), b.minX, b.minY, b.maxX, b.maxY))
+      return false;
+  return true;
+}
+
+// True if less than 0.1 % of the box is left of an exterior ring when it is clipped
+bool clipsToNothing(const OGRLineString& ring, const ProjectionBoundary& b, double eps)
+{
+  Fmi::RectPolygonClipper::RunConnector connector(b.minX, b.minY, b.maxX, b.maxY, eps);
+  if (!connector.addRun(ring, /*exterior=*/true))
+    return false;  // the box is inside or outside the ring
+
+  GeometryBuilder builder;
+  connector.build(builder, /*theMaximumSegmentLength=*/0.0);
+  std::unique_ptr<OGRGeometry> geom(builder.build());
+
+  double area = 0.0;
+  if (geom && geom->IsEmpty() == 0)
+  {
+    const auto type = wkbFlatten(geom->getGeometryType());
+    if (type == wkbPolygon)
+      area = geom->toPolygon()->get_Area();
+    else if (type == wkbMultiPolygon)
+      area = geom->toMultiPolygon()->get_Area();
+  }
+  return area < 1e-3 * (b.maxX - b.minX) * (b.maxY - b.minY);
+}
+
+// Pass the runs to the connector, which finds out itself which ones are closed
+void addRunsToClipper(const LineStrings& clippedRuns,
+                      bool isExterior,
+                      Fmi::RectPolygonClipper::RunConnector& clipper)
+{
+  for (const auto& run : clippedRuns)
+    if (run && run->getNumPoints() >= 2)
+      clipper.addRun(*run, isExterior);
 }
 
 }  // namespace
@@ -823,7 +879,7 @@ class GeometryProjector::Impl
                               bool isExterior,
                               const ProjectionBoundary& b,
                               double eps,
-                              Fmi::RectClipper& clipper,
+                              Fmi::RectPolygonClipper::RunConnector& clipper,
                               bool& boxInsideHole) const;
 
   bool boxCentreInsideRing(const OGRLinearRing& ring, const ProjectionBoundary& b) const;
@@ -1125,22 +1181,6 @@ GeometryProjector::Impl::projectToProjectedRunsBestEffort(const OGRLineString& g
   return runs;
 }
 
-namespace
-{
-// Add the bounding box as an exterior ring to the clipper
-void addBoxAsExterior(Fmi::RectClipper& clipper, const ProjectionBoundary& b)
-{
-  auto* ring = new OGRLinearRing;  // NOLINT
-  ring->addPoint(b.minX, b.minY);
-  ring->addPoint(b.maxX, b.minY);
-  ring->addPoint(b.maxX, b.maxY);
-  ring->addPoint(b.minX, b.maxY);
-  ring->addPoint(b.minX, b.minY);
-  clipper.addExterior(ring);
-}
-
-}  // namespace
-
 // True if the box centre is inside the ring. The test is done in source coordinates,
 // since a projected ring may enclose a point at infinity (for example Antarctica in a
 // north polar stereographic projection), in which case its inside is not what a
@@ -1173,12 +1213,13 @@ bool GeometryProjector::Impl::boxCentreInsideRing(const OGRLinearRing& ring,
 
 // ------------------------------ projectRingIntoClipper ------------------------------
 
-// Project a ring and feed its runs into the clipper
+// Project a ring and feed its runs into the clipper. Returns true if the box is inside the
+// ring or a part of the ring is in the box.
 bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
                                                      bool isExterior,
                                                      const ProjectionBoundary& b,
                                                      double eps,
-                                                     Fmi::RectClipper& clipper,
+                                                     Fmi::RectPolygonClipper::RunConnector& clipper,
                                                      bool& boxInsideHole) const
 {
   if (!ring || ring->getNumPoints() < 4)
@@ -1187,7 +1228,7 @@ bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
   auto geo = ringToLineStringPreserveClosure(ring, /*forceClose=*/true, eps);
 
   // Normalize winding before densification so that jump-detection runs are produced
-  // in the order the CCW reconnection algorithm (connectLines/search_ccw) expects.
+  // in the order the reconnection along the box boundary expects.
   // For exterior rings: CCW so the bottom edge is traversed first, seeding Run 1 at
   // the bottom-right corner and Run 2 at the top-left corner.
   // For interior rings: CW (the opposite).
@@ -1255,7 +1296,7 @@ bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
     if (!boxCentreInsideRing(*ring, b))
       return false;
     if (isExterior)
-      addBoxAsExterior(clipper, b);
+      clipper.addRectangle();
     else
       boxInsideHole = true;
     return true;
@@ -1287,7 +1328,7 @@ bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
   if (isExterior && clippedRuns.size() <= 1 &&
       isDegenerateWorldRing(*geo, projRuns, clippedRuns, b))
   {
-    addBoxAsExterior(clipper, b);
+    clipper.addRectangle();
     return true;
   }
 
@@ -1297,11 +1338,50 @@ bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
   if (clippedRuns.empty() && boxCentreInsideRing(*ring, b))
   {
     if (isExterior)
-      addBoxAsExterior(clipper, b);
+      clipper.addRectangle();
     else
       boxInsideHole = true;
     return true;
   }
+
+  // The normal case: all of the ring was projected, or there are gaps in the middle of it
+  // only. The connector clips the ring itself with exact intersections, which the order of
+  // the parts meeting at the same point of the box boundary depends on. Nothing is snapped
+  // to the boundary, which the connector does not need.
+  if (projRuns.size() == 1 && isClosedRun(*projRuns.front()))
+  {
+    // Drop the vertices which are at the same point within the accuracy of the projection
+    // like when clipping the runs above
+    removeDuplicateVertices(*projRuns.front(), eps);
+
+    // A ring around the whole world may collapse into lines in other ways than in scenario
+    // A above, for example in a transverse Mercator projection. The box is then covered too.
+    // Any other ring collapsed into a line, for example a ring along a parallel which was
+    // not densified, has no area. It is still returned if it is inside the box, but if it
+    // goes through the box boundary there is nothing to connect along the boundary.
+    const bool collapsed = isCollapsedRing(*projRuns.front());
+    if (isExterior && spansFullWorld(*geo) &&
+        (collapsed || clipsToNothing(*projRuns.front(), b, eps)))
+    {
+      clipper.addRectangle();
+      return true;
+    }
+    if (collapsed && !isInsideBox(*projRuns.front(), b))
+      return !clippedRuns.empty();
+
+    if (!clipper.addRun(*projRuns.front(), isExterior) && boxCentreInsideRing(*ring, b))
+    {
+      // The ring touches the box without going into it, and the box is inside the ring
+      if (isExterior)
+        clipper.addRectangle();
+      else
+        boxInsideHole = true;
+      return true;
+    }
+    return !clippedRuns.empty();
+  }
+
+  // The start of the ring was not projected, and the ring is thus open
 
   for (auto& run : clippedRuns)
     if (run)
@@ -1312,7 +1392,7 @@ bool GeometryProjector::Impl::projectRingIntoClipper(const OGRLinearRing* ring,
 
   addRunsToClipper(clippedRuns, isExterior, clipper);
 
-  return true;
+  return !clippedRuns.empty();
 }
 
 // ------------------------------ splitPolygonWithHolesFast ------------------------------
@@ -1322,30 +1402,28 @@ std::unique_ptr<OGRGeometry> GeometryProjector::Impl::splitPolygonWithHolesFast(
 {
   ProjectionBoundary b = getProjectionBoundary();
   const double eps = ringEps(b.minX, b.minY, b.maxX, b.maxY);
-  const Fmi::Box box(b.minX, b.minY, b.maxX, b.maxY);
-  Fmi::RectClipper clipper(box, /*keep_inside=*/true);
+  Fmi::RectPolygonClipper::RunConnector clipper(b.minX, b.minY, b.maxX, b.maxY, eps);
 
   // Project exterior ring
   const OGRLinearRing* ext = polygon->getExteriorRing();
   if (!ext || ext->getNumPoints() < 4)
     return nullptr;
 
+  // Nothing is returned unless a part of some ring is in the box
   bool boxInsideHole = false;
-  projectRingIntoClipper(ext, /*isExterior=*/true, b, eps, clipper, boxInsideHole);
+  bool found = projectRingIntoClipper(ext, /*isExterior=*/true, b, eps, clipper, boxInsideHole);
 
   // Project holes
   for (int i = 0; i < polygon->getNumInteriorRings() && !boxInsideHole; ++i)
-    projectRingIntoClipper(
-        polygon->getInteriorRing(i), /*isExterior=*/false, b, eps, clipper, boxInsideHole);
+    if (projectRingIntoClipper(
+            polygon->getInteriorRing(i), /*isExterior=*/false, b, eps, clipper, boxInsideHole))
+      found = true;
 
-  if (boxInsideHole || clipper.empty())
+  if (boxInsideHole || !found)
     return nullptr;
 
-  clipper.reconnect();
-  clipper.reconnectWithBox(/*theMaximumSegmentLength=*/0.0);
-
   GeometryBuilder builder;
-  clipper.release(builder);
+  clipper.build(builder, /*theMaximumSegmentLength=*/0.0);
   return std::unique_ptr<OGRGeometry>(builder.build());
 }
 

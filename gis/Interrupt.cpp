@@ -413,7 +413,7 @@ bool circle_interrupt(const std::string& name,
     // Clip to just inside the hemisphere boundary.  Exactly 90° passes through
     // both poles, which project to a single point in azimuthal projections —
     // this collapses the north/south edges of the clip polygon to zero length,
-    // producing run endpoints interior to the box that RectClipper cannot close.
+    // producing run endpoints interior to the box that cannot be connected along the box boundary.
     const auto radius = 0.999 * 90 * wgs84radius * degree;
     result.andGeometry = circle_cut(lon_0, lat_0, radius);
     return true;
