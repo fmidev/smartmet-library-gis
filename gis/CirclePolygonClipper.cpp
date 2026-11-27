@@ -1,6 +1,7 @@
 #include "CirclePolygonClipper.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
+#include "Shape.h"
 #include <macgyver/Exception.h>
 #include <algorithm>
 #include <cmath>
@@ -634,6 +635,78 @@ void CirclePolygonClipper::clip(const OGRPolygon& thePolygon,
       connect(c, pieces, rings);
 
     build(theBuilder, rings);
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
+
+int CirclePolygonClipper::clipLine(const OGRLineString& theLine,
+                                   double theX,
+                                   double theY,
+                                   double theRadius,
+                                   bool keep_inside,
+                                   std::vector<OGRLineString*>& theParts)
+{
+  try
+  {
+    const int n = theLine.getNumPoints();
+    if (n < 1 || !(theRadius > 0))
+      return 0;
+
+    const Circle c{
+        theX, theY, theRadius, 1e-11 * theRadius, keep_inside, keep_inside, M_PI / 180, 0};
+
+    int position = 0;
+    std::unique_ptr<OGRLineString> part;
+
+    const auto add = [&part, &c](const OGRRawPoint& p)
+    {
+      if (!part)
+        part = std::make_unique<OGRLineString>();
+      part->addPoint(p.x + c.x, p.y + c.y);
+    };
+    const auto finish = [&part, &theParts]()
+    {
+      if (part && part->getNumPoints() > 1)
+        theParts.push_back(part.release());
+      part.reset();
+    };
+
+    OGRRawPoint prev{theLine.getX(0) - c.x, theLine.getY(0) - c.y};
+    position |= (side(c, prev) == Side::Out ? Shape::Outside : Shape::Inside);
+
+    for (int i = 1; i < n; i++)
+    {
+      const OGRRawPoint next{theLine.getX(i) - c.x, theLine.getY(i) - c.y};
+      position |= (side(c, next) == Side::Out ? Shape::Outside : Shape::Inside);
+
+      Points pts{prev};
+      intersections(c, prev, next, pts);
+      pts.push_back(next);
+
+      for (std::size_t j = 1; j < pts.size(); j++)
+      {
+        const auto& p = pts[j - 1];
+        const auto& q = pts[j];
+        if (p.x == q.x && p.y == q.y)
+          continue;
+        const bool keep = kept(c, p, q);
+        position |= (keep == keep_inside ? Shape::Inside : Shape::Outside);
+        if (!keep)
+        {
+          finish();
+          continue;
+        }
+        if (!part)
+          add(p);
+        add(q);
+      }
+      prev = next;
+    }
+    finish();
+    return position;
   }
   catch (...)
   {

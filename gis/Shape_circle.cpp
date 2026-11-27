@@ -510,90 +510,12 @@ int Shape_circle::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bo
 {
   try
   {
-    if (theGeom == nullptr)
-      return 0;
-
-    int n = theGeom->getNumPoints();
-    if (n < 1)
+    if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
     std::vector<OGRLineString *> lines;
-
-    const OGRLineString &g = *theGeom;
-    auto *line = new OGRLineString();
-    double xA = g.getX(0);
-    double yA = g.getY(0);
-    auto posA = getPosition(xA, yA);
-    int posB = 0;
-    auto position = posA;
-
-    if (posA == Position::Outside)
-      line->addPoint(xA, yA);
-
-    for (int i = 1; i < n; i++)
-    {
-      double xB = g.getX(i);
-      double yB = g.getY(i);
-      posB = getPosition(xB, yB);
-      position |= posB;
-
-      double pX1 = 0;
-      double pY1 = 0;
-      double pX2 = 0;
-      double pY2 = 0;
-      int res = getLineIntersectionPoints(xA, yA, xB, yB, pX1, pY1, pX2, pY2);
-      // printf("getLineIntersectionPoints(%f,%f,%f,%f  %f,%f,%f,%f) = %d\n",xA, yA, xB, yB, pX1,
-      // pY1, pX2, pY2,res);
-
-      switch (res)
-      {
-        case 0:  // Both points are outside
-          line->addPoint(xB, yB);
-          break;
-
-        case 2:  // The first point is inside, the second point is outside
-          if (pX1 != xB || pY1 != yB)
-            line->addPoint(pX1, pY1);
-
-          line->addPoint(xB, yB);
-          break;
-
-        case 3:  // The first point is outside, the second point is inside
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-
-          line = new OGRLineString();
-          break;
-
-        case 4:  // Both end point are outside, but the line intersects with the circle
-          position |= Position::Outside | Position::Inside;
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-
-          line = new OGRLineString();
-          line->addPoint(pX2, pY2);
-          if (pX2 != xB || pY2 != yB)
-            line->addPoint(xB, yB);
-          break;
-        default:
-          break;
-      }
-
-      xA = xB;
-      yA = yB;
-    }
-
-    if (line->getNumPoints() > 0)
-    {
-      lines.push_back(line);
-      // theClipper.add(line, exterior);
-    }
-    else
-    {
-      delete line;
-    }
+    const int position =
+        CirclePolygonClipper::clipLine(*theGeom, itsX, itsY, itsRadius, false, lines);
 
     if (exterior && Shape::all_only_outside(position))
     {
@@ -601,7 +523,6 @@ int Shape_circle::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bo
       {
         for (auto *li : lines)
           delete li;
-
         return position;
       }
     }
@@ -621,99 +542,17 @@ int Shape_circle::clip(const OGRLineString *theGeom, ShapeClipper &theClipper, b
 {
   try
   {
-    if (theGeom == nullptr)
-      return 0;
-
-    int n = theGeom->getNumPoints();
-    if (n < 1)
+    if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
     std::vector<OGRLineString *> lines;
-
-    const OGRLineString &g = *theGeom;
-    auto *line = new OGRLineString();
-    double xA = g.getX(0);
-    double yA = g.getY(0);
-    auto posA = getPosition(xA, yA);
-    int posB = 0;
-    auto position = posA;
-
-    if (posA == Position::Inside)
-      line->addPoint(xA, yA);
-
-    for (int i = 1; i < n; i++)
-    {
-      // Establish initial position
-
-      double xB = g.getX(i);
-      double yB = g.getY(i);
-      posB = getPosition(xB, yB);
-
-      // printf("%f,%f %d    %f,%f %d\n",xA,yA,posA,xB,yB,posB);
-      position |= posB;
-
-      double pX1 = 0;
-      double pY1 = 0;
-      double pX2 = 0;
-      double pY2 = 0;
-      int res = getLineIntersectionPoints(xA, yA, xB, yB, pX1, pY1, pX2, pY2);
-      // printf("getLineIntersectionPoints(%f,%f,%f,%f  %f,%f,%f,%f) = %d\n",xA, yA, xB, yB, pX1,
-      // pY1, pX2, pY2,res);
-
-      switch (res)
-      {
-        case 1:  // Both points are inside
-          line->addPoint(xB, yB);
-          break;
-
-        case 2:  // The first point is inside, the second point is outside
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-          line = new OGRLineString();
-          break;
-
-        case 3:  // The first point is outside, the second point is inside
-          if (pX1 != xB || pY1 != yB)
-            line->addPoint(pX1, pY1);
-
-          line->addPoint(xB, yB);
-          break;
-
-        case 4:  // Both end point are outside, but the line intersects with the circle
-          position |= Position::Outside | Position::Inside;
-          line->addPoint(pX1, pY1);
-          line->addPoint(pX2, pY2);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-          line = new OGRLineString();
-          break;
-        default:
-          break;
-      }
-
-      xA = xB;
-      yA = yB;
-    }
-
-    if (line->getNumPoints() > 0)
-    {
-      // printf("--- add line %ld\n",line->getNumPoints());
-      lines.push_back(line);
-      // theClipper.add(line, exterior);
-    }
-    else
-    {
-      delete line;
-    }
+    const int position =
+        CirclePolygonClipper::clipLine(*theGeom, itsX, itsY, itsRadius, true, lines);
 
     if (!exterior && Shape::all_only_inside(position))
     {
       if (theClipper.getKeepInsideFlag())
       {
-        // This is a hole and it is inside the clipping area. The current
-        // hole is added later (i.e. if we add it here then we have two holes).
-
         for (auto *li : lines)
           delete li;
         return position;

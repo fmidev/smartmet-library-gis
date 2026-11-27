@@ -14,6 +14,9 @@
 
 #pragma once
 
+#include <vector>
+
+class OGRLineString;
 class OGRPolygon;
 
 namespace Fmi
@@ -35,6 +38,16 @@ void clip(const OGRPolygon& thePolygon,
           double theAngleStep,
           double theMaximumSegmentLength,
           bool keep_inside);
+
+// The parts of a line inside (keep_inside = true) or outside the circle, split at the exact
+// intersections. Returns the Shape::Position flags Inside and/or Outside telling where the
+// line runs (a point on the circle counts as inside).
+int clipLine(const OGRLineString& theLine,
+             double theX,
+             double theY,
+             double theRadius,
+             bool keep_inside,
+             std::vector<OGRLineString*>& theParts);
 
 }  // namespace CirclePolygonClipper
 }  // namespace Fmi

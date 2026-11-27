@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <list>
+#include <memory>
 #include <ogr_geometry.h>
 #include <ostream>
 #include <string>
@@ -611,120 +612,39 @@ OGRLinearRing* Shape_sphere::makeHole(double theMaximumSegmentLength) const
   }
 }
 
-int Shape_sphere::cut(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const
+int Shape_sphere::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const
 {
   try
   {
-    if (theGeom == nullptr)
+    if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
-    int n = theGeom->getNumPoints();
-    if (n < 1)
-      return 0;
-
-    std::vector<OGRLineString*> lines;
-
-    const OGRLineString& g = *theGeom;
-    auto* line = new OGRLineString();
-    double xA = g.getX(0);
-    double yA = g.getY(0);
-    double xxA = xA;
-    double yyA = xA;
-
-    getMetricCoordinates(xA, yA, xxA, yyA);
-
-    auto posA = getPositionByMetricCoordinates(xxA, yyA);
-    auto position = posA;
-
-    if (posA == Position::Outside)
-      line->addPoint(xA, yA);
-
-    for (int i = 1; i < n; i++)
-    {
-      double xB = g.getX(i);
-      double yB = g.getY(i);
-      double xxB = xB;
-      double yyB = yB;
-      getMetricCoordinates(xB, yB, xxB, yyB);
-
-      auto posB = getPositionByMetricCoordinates(xxB, yyB);
-      position |= posB;
-
-      double pX1 = 0;
-      double pY1 = 0;
-      double pX2 = 0;
-      double pY2 = 0;
-      int res = getLineIntersectionPoints(xxA, yyA, xxB, yyB, pX1, pY1, pX2, pY2);
-      // printf("getLineIntersectionPoints(%f,%f,%f,%f  %f,%f,%f,%f  %f,%f,%f,%f) = %d\n",xA, yA,
-      // xB, yB, xxA, yyA, xxB, yyB, pX1, pY1, pX2, pY2,res);
-
-      switch (res)
+    std::vector<OGRLineString *> lines;
+    // Clip in the azimuthal equidistant projection, where the shape is a planar circle
+    std::unique_ptr<OGRLineString> projected(theGeom->clone());
+    if (projected->transform(transformation) != OGRERR_NONE)
+      throw Fmi::Exception(BCP, "Failed to project the line to be clipped by a sphere");
+    const int position =
+        CirclePolygonClipper::clipLine(*projected, itsXX, itsYY, itsRadius, false, lines);
+    for (auto *li : lines)
+      if (li->transform(reverseTransformation) != OGRERR_NONE)
       {
-        case 0:  // Both points are outside
-          line->addPoint(xB, yB);
-          break;
-
-        case 2:  // The first point is inside, the second point is outside
-          if (round(pX1) != round(xxB) || round(pY1) != round(yyB))
-          {
-            getLatLonCoordinates(pX1, pY1, pX1, pY1);
-            line->addPoint(pX1, pY1);
-          }
-
-          line->addPoint(xB, yB);
-          break;
-
-        case 3:  // The first point is outside, the second point is inside
-          getLatLonCoordinates(pX1, pY1, pX1, pY1);
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-
-          line = new OGRLineString();
-          break;
-
-        case 4:  // Both end point are outside, but the line intersects with the sphere
-          position |= Position::Outside | Position::Inside;
-          getLatLonCoordinates(pX1, pY1, pX1, pY1);
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-
-          line = new OGRLineString();
-          getLatLonCoordinates(pX2, pY2, pX2, pY2);
-          line->addPoint(pX2, pY2);
-          if (pX2 != xB || pY2 != yB)
-            line->addPoint(xB, yB);
-          break;
-        default:
-          break;
+        for (auto *l : lines)
+          delete l;
+        throw Fmi::Exception(BCP, "Failed to project the line clipped by a sphere");
       }
-
-      xxA = xxB;
-      yyA = yyB;
-    }
-
-    if (line->getNumPoints() > 0)
-    {
-      lines.push_back(line);
-      // theClipper.add(line, exterior);
-    }
-    else
-    {
-      delete line;
-    }
 
     if (exterior && Shape::all_only_outside(position))
     {
       if (!theClipper.getKeepInsideFlag())
       {
-        for (auto* li : lines)
+        for (auto *li : lines)
           delete li;
         return position;
       }
     }
 
-    for (auto* li : lines)
+    for (auto *li : lines)
       theClipper.add(li, exterior);
 
     return position;
@@ -735,120 +655,39 @@ int Shape_sphere::cut(const OGRLineString* theGeom, ShapeClipper& theClipper, bo
   }
 }
 
-int Shape_sphere::clip(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const
+int Shape_sphere::clip(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const
 {
   try
   {
-    if (theGeom == nullptr)
+    if (theGeom == nullptr || theGeom->getNumPoints() < 1)
       return 0;
 
-    int n = theGeom->getNumPoints();
-    if (n < 1)
-      return 0;
-
-    std::vector<OGRLineString*> lines;
-    const OGRLineString& g = *theGeom;
-    auto* line = new OGRLineString();
-    double xA = g.getX(0);
-    double yA = g.getY(0);
-    double xxA = xA;
-    double yyA = xA;
-
-    getMetricCoordinates(xA, yA, xxA, yyA);
-
-    auto posA = getPositionByMetricCoordinates(xxA, yyA);
-    auto position = posA;
-
-    if (posA == Position::Inside)
-      line->addPoint(xA, yA);
-
-    for (int i = 1; i < n; i++)
-    {
-      // Establish initial position
-
-      double xB = g.getX(i);
-      double yB = g.getY(i);
-      double xxB = xB;
-      double yyB = yB;
-      getMetricCoordinates(xB, yB, xxB, yyB);
-
-      auto posB = getPositionByMetricCoordinates(xxB, yyB);
-
-      position |= posB;
-
-      double pX1 = 0;
-      double pY1 = 0;
-      double pX2 = 0;
-      double pY2 = 0;
-      int res = getLineIntersectionPoints(xxA, yyA, xxB, yyB, pX1, pY1, pX2, pY2);
-      // printf("getLineIntersectionPoints(%f,%f,%f,%f  %f,%f,%f,%f  %f,%f,%f,%f) = %d\n",xA, yA,
-      // xB, yB, xxA, yyA, xxB, yyB, pX1, pY1, pX2, pY2,res);
-
-      switch (res)
+    std::vector<OGRLineString *> lines;
+    // Clip in the azimuthal equidistant projection, where the shape is a planar circle
+    std::unique_ptr<OGRLineString> projected(theGeom->clone());
+    if (projected->transform(transformation) != OGRERR_NONE)
+      throw Fmi::Exception(BCP, "Failed to project the line to be clipped by a sphere");
+    const int position =
+        CirclePolygonClipper::clipLine(*projected, itsXX, itsYY, itsRadius, true, lines);
+    for (auto *li : lines)
+      if (li->transform(reverseTransformation) != OGRERR_NONE)
       {
-        case 1:  // Both points are inside
-          line->addPoint(xB, yB);
-          break;
-
-        case 2:  // The first point is inside, the second point is outside
-          getLatLonCoordinates(pX1, pY1, pX1, pY1);
-          line->addPoint(pX1, pY1);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-          line = new OGRLineString();
-          break;
-
-        case 3:  // The first point is outside, the second point is inside
-          getLatLonCoordinates(pX1, pY1, pX1, pY1);
-          if (pX1 != xB || pY1 != yB)
-            line->addPoint(pX1, pY1);
-
-          line->addPoint(xB, yB);
-          break;
-
-        case 4:  // Both end point are outside, but the line intersects with the sphere
-          position |= Position::Outside | Position::Inside;
-          getLatLonCoordinates(pX1, pY1, pX1, pY1);
-          getLatLonCoordinates(pX2, pY2, pX2, pY2);
-          line->addPoint(pX1, pY1);
-          line->addPoint(pX2, pY2);
-          lines.push_back(line);
-          // theClipper.add(line, exterior);
-          line = new OGRLineString();
-          break;
-        default:
-          break;
+        for (auto *l : lines)
+          delete l;
+        throw Fmi::Exception(BCP, "Failed to project the line clipped by a sphere");
       }
-
-      xxA = xxB;
-      yyA = yyB;
-    }
-
-    if (line->getNumPoints() > 0)
-    {
-      lines.push_back(line);
-      // theClipper.add(line, exterior);
-    }
-    else
-    {
-      delete line;
-    }
 
     if (!exterior && Shape::all_only_inside(position))
     {
       if (theClipper.getKeepInsideFlag())
       {
-        // This is a hole and it is inside the clipping area. The current
-        // hole is added later (i.e. if we add it here then we have two holes).
-
-        for (auto* li : lines)
+        for (auto *li : lines)
           delete li;
-
         return position;
       }
     }
 
-    for (auto* li : lines)
+    for (auto *li : lines)
       theClipper.add(li, exterior);
 
     return position;

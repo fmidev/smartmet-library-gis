@@ -3678,15 +3678,19 @@ std::string run_lines(bool keep_inside, bool sphere)
     if (n % 3 == 0)
       std::reverse(pts.begin(), pts.end());
 
-    auto seq = std::make_unique<geos::geom::CoordinateSequence>();
-    for (const auto& p : pts)
-      seq->add(geos::geom::CoordinateXY(p.first, p.second));
-    auto geosline = factory->createLineString(std::move(seq));
-    const double expected =
-        OverlayNG::overlay(geosline.get(),
-                           geoscircle.get(),
-                           keep_inside ? OverlayNG::INTERSECTION : OverlayNG::DIFFERENCE)
-            ->getLength();
+    // Segment by segment, since the overlay dissolves the parts of a line running over itself
+    double expected = 0;
+    for (std::size_t i = 1; i < pts.size(); i++)
+    {
+      auto seq = std::make_unique<geos::geom::CoordinateSequence>();
+      seq->add(geos::geom::CoordinateXY(pts[i - 1].first, pts[i - 1].second));
+      seq->add(geos::geom::CoordinateXY(pts[i].first, pts[i].second));
+      auto geosline = factory->createLineString(std::move(seq));
+      expected += OverlayNG::overlay(geosline.get(),
+                                     geoscircle.get(),
+                                     keep_inside ? OverlayNG::INTERSECTION : OverlayNG::DIFFERENCE)
+                      ->getLength();
+    }
 
     OGRLineString input;
     for (const auto& p : setup.input(pts))
@@ -3801,7 +3805,7 @@ class tests : public tframe::tests
     TEST(polycut_shape_circle_randomized);
     TEST(polyclip_shape_sphere_randomized);
     TEST(polycut_shape_sphere_randomized);
-    // TEST(lineclip_shape_circle_randomized);
+    TEST(lineclip_shape_circle_randomized);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);
