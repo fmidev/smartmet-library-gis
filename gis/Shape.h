@@ -9,6 +9,7 @@ namespace Fmi
 {
 using LineIterator = std::list<OGRLineString *>::iterator;
 
+class GeometryBuilder;
 class ShapeClipper;
 
 class Shape

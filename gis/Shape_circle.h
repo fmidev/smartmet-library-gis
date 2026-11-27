@@ -16,6 +16,12 @@ class Shape_circle : public Shape
   Shape_circle(Shape_circle &&other) = delete;
   Shape_circle &operator=(Shape_circle &&other) = delete;
 
+  // Clip or cut a polygon into polygons with CirclePolygonClipper
+  void clipPolygon(const OGRPolygon &thePolygon,
+                   GeometryBuilder &theBuilder,
+                   double theMaximumSegmentLength,
+                   bool keep_inside) const;
+
   int clip(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const override;
   int cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const override;
 

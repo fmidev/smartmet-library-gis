@@ -1,4 +1,6 @@
 #include "Shape_sphere.h"
+#include "CirclePolygonClipper.h"
+#include "GeometryBuilder.h"
 #include "OGR.h"
 #include "ShapeClipper.h"
 #include <macgyver/Exception.h>
@@ -1253,6 +1255,43 @@ void Shape_sphere::print(std::ostream& stream)
   catch (...)
   {
     throw Fmi::Exception(BCP, "Operation failed!", nullptr);
+  }
+}
+
+// The arcs are added in the projection with the angle step of makeRing. The maximum segment
+// length is not used, as it was not by the earlier connection of the arcs.
+void Shape_sphere::clipPolygon(const OGRPolygon& thePolygon,
+                               GeometryBuilder& theBuilder,
+                               double /* theMaximumSegmentLength */,
+                               bool keep_inside) const
+{
+  try
+  {
+    std::unique_ptr<OGRPolygon> projected(thePolygon.clone());
+    if (projected->transform(transformation) != OGRERR_NONE)
+      throw Fmi::Exception(BCP, "Failed to project the polygon to be clipped by a sphere");
+
+    GeometryBuilder builder;
+    CirclePolygonClipper::clip(
+        *projected, builder, itsXX, itsYY, itsRadius, itsBorderAngleStep, 0, keep_inside);
+    std::unique_ptr<OGRGeometry> result(builder.build());
+    if (result == nullptr || result->IsEmpty() != 0)
+      return;
+    if (result->transform(reverseTransformation) != OGRERR_NONE)
+      throw Fmi::Exception(BCP, "Failed to project the polygon clipped by a sphere");
+
+    if (const auto* poly = dynamic_cast<const OGRPolygon*>(result.get()))
+      theBuilder.add(poly->clone());
+    else if (auto* coll = dynamic_cast<OGRGeometryCollection*>(result.get()))
+    {
+      for (int i = 0, n = coll->getNumGeometries(); i < n; i++)
+        if (const auto* p = dynamic_cast<const OGRPolygon*>(coll->getGeometryRef(i)))
+          theBuilder.add(p->clone());
+    }
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
   }
 }
 

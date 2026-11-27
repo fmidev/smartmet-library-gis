@@ -14,6 +14,13 @@ class Shape_sphere : public Shape
   Shape_sphere(const Shape_sphere&) = delete;
   Shape_sphere& operator=(const Shape_sphere&) = delete;
 
+  // Clip or cut a polygon into polygons with CirclePolygonClipper in the azimuthal
+  // equidistant projection centred at the centre, where the shape is a planar circle
+  void clipPolygon(const OGRPolygon& thePolygon,
+                   GeometryBuilder& theBuilder,
+                   double theMaximumSegmentLength,
+                   bool keep_inside) const;
+
   int clip(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const override;
   int cut(const OGRLineString* theGeom, ShapeClipper& theClipper, bool exterior) const override;
 

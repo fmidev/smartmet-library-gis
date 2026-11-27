@@ -112,7 +112,9 @@
 #include "RectPolygonClipper.h"
 #include "Shape.h"
 #include "ShapeClipper.h"
+#include "Shape_circle.h"
 #include "Shape_rect.h"
+#include "Shape_sphere.h"
 #include <macgyver/Exception.h>
 #include <memory>
 #include <ogr_geometry.h>
@@ -488,6 +490,19 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
                                rect->ymax(),
                                max_length,
                                keep_inside);
+      return;
+    }
+
+    // Circles and spheres likewise
+    if (const auto *circle = dynamic_cast<const Shape_circle *>(theShape.get()))
+    {
+      circle->clipPolygon(*theGeom, theBuilder, max_length, keep_inside);
+      return;
+    }
+
+    if (const auto *sphere = dynamic_cast<const Shape_sphere *>(theShape.get()))
+    {
+      sphere->clipPolygon(*theGeom, theBuilder, max_length, keep_inside);
       return;
     }
 

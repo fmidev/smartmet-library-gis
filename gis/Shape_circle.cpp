@@ -1,4 +1,5 @@
 #include "Shape_circle.h"
+#include "CirclePolygonClipper.h"
 #include "OGR.h"
 #include "ShapeClipper.h"
 #include <macgyver/Exception.h>
@@ -1061,6 +1062,21 @@ void Shape_circle::print(std::ostream &stream)
   {
     throw Fmi::Exception(BCP, "Operation failed!", nullptr);
   }
+}
+
+void Shape_circle::clipPolygon(const OGRPolygon &thePolygon,
+                               GeometryBuilder &theBuilder,
+                               double theMaximumSegmentLength,
+                               bool keep_inside) const
+{
+  CirclePolygonClipper::clip(thePolygon,
+                             theBuilder,
+                             itsX,
+                             itsY,
+                             itsRadius,
+                             itsBorderStep,
+                             theMaximumSegmentLength,
+                             keep_inside);
 }
 
 }  // namespace Fmi
