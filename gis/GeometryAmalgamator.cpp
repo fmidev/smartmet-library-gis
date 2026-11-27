@@ -629,6 +629,7 @@ void amalgamate_cluster(const std::vector<const OGRPolygon*>& cluster,
     poly->addRingDirectly(build_ring(exteriors[e].pts));
     for (auto h : exterior_holes[e])
       poly->addRingDirectly(build_ring(holes[h]));
+    poly->assignSpatialReference(cluster.front()->getSpatialReference());
     result.push_back(OGRGeometryPtr(poly));
   }
 }

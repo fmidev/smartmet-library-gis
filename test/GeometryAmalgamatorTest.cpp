@@ -204,6 +204,33 @@ void none_disabled()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+void merged_keeps_spatial_reference()
+{
+  OGRSpatialReference sr;
+  sr.importFromEPSG(4326);
+  sr.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+
+  std::vector<OGRGeometryPtr> geoms;
+  geoms.push_back(make_square(0, 0, 1));
+  geoms.push_back(make_square(1.2, 0, 1));
+  for (auto& g : geoms)
+    g->assignSpatialReference(&sr);
+
+  GeometryAmalgamator amalgamator;
+  amalgamator.lengthLimit(0.3);
+  amalgamator.areaLimit(0);
+  amalgamator.apply(geoms);
+
+  if (count_polygons(geoms) != 1)
+    TEST_FAILED("Expected 1 merged polygon, got " + to_string(count_polygons(geoms)));
+  if (geoms[0]->getSpatialReference() == nullptr)
+    TEST_FAILED("The merged polygon lost the spatial reference");
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -216,6 +243,7 @@ class tests : public tframe::tests
     TEST(archipelago);
     TEST(archipelago_with_mainland);
     TEST(none_disabled);
+    TEST(merged_keeps_spatial_reference);
   }
 };
 
