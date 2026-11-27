@@ -327,14 +327,22 @@ void clip_segment(const Rect& r, const OGRRawPoint& p, const OGRRawPoint& q, Pie
   Crossing a = vertex(p);
   Crossing b = vertex(q);
 
+  // An intersection is always found in exact arithmetic when the other end is inside. The
+  // calculated one may however be missed when the segment passes through a corner, and the
+  // part must still begin and end at the boundary.
+
   if (outside(r, p) && !entry(r, p, q, a))
-    return;
+  {
+    if (!qin)
+      return;
+    a.x = std::min(std::max(p.x, r.xmin), r.xmax);
+    a.y = std::min(std::max(p.y, r.ymin), r.ymax);
+  }
 
   if (outside(r, q) && !entry(r, q, p, b))
   {
     if (!pin)
       return;
-    // Not possible when p is inside, but the part must be terminated at the boundary
     b.x = std::min(std::max(q.x, r.xmin), r.xmax);
     b.y = std::min(std::max(q.y, r.ymin), r.ymax);
   }

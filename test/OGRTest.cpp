@@ -3217,6 +3217,48 @@ void polyclip_box_boundary()
   TEST_PASSED();
 }
 
+// An edge from the outside of the box through its corner to the inside. With coordinates
+// which are not integers the calculated intersections with both box edges at the corner may
+// fall just outside the box, and the part of the polygon in the box was then lost.
+void polyclip_edge_through_corner_scaled()
+{
+  using namespace Fmi;
+  using Fmi::Box;
+
+  // Diamonds whose edge passes through a corner of the box 0,0...10,10
+  const double diamonds[4][4][2] = {{{4, 4}, {-1, 8}, {-4, 4}, {-1, -1}},
+                                    {{6, 4}, {11, -1}, {14, 4}, {11, 8}},
+                                    {{6, 6}, {11, 2}, {14, 6}, {11, 11}},
+                                    {{4, 6}, {-1, 11}, {-4, 6}, {-1, 2}}};
+  const double expected = 14.4;
+
+  // Metres per degree in different projections and other factors
+  const double scales[] = {
+      1, 111319.49079327357, 111194.92664455873, 110574.38855779878, 0.1, 1.0 / 3, M_PI};
+
+  for (const double scale : scales)
+  {
+    Box box(0, 0, 10 * scale, 10 * scale, 10, 10);
+    for (const auto& diamond : diamonds)
+    {
+      auto* ring = new OGRLinearRing;
+      for (const auto& p : diamond)
+        ring->addPoint(p[0] * scale, p[1] * scale);
+      ring->closeRings();
+      OGRPolygon poly;
+      poly.addRingDirectly(ring);
+      OGR::normalizeWindingOrder(&poly);
+
+      std::unique_ptr<OGRGeometry> out(OGR::polyclip(poly, box));
+      const double area = RandomSlivers::area(*out) / (scale * scale);
+      if (std::abs(area - expected) > 1e-9)
+        TEST_FAILED("Input " + OGR::exportToWkt(poly) + ": expected area " +
+                    std::to_string(expected) + ", got " + std::to_string(area));
+    }
+  }
+  TEST_PASSED();
+}
+
 // A hole crossing the box edge exactly at its vertices, the exterior surrounds the box
 void polyclip_hole_through_edge_at_vertices()
 {
@@ -3446,6 +3488,7 @@ class tests : public tframe::tests
     TEST(construct_geometry);
     TEST(despeckle_empty);
     TEST(polyclip_box_boundary);
+    TEST(polyclip_edge_through_corner_scaled);
     TEST(polyclip_hole_through_edge_at_vertices);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
