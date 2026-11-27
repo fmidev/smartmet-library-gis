@@ -41,7 +41,7 @@ BuildRequires: make
 BuildRequires: rpm-build
 BuildRequires: double-conversion-devel
 BuildRequires: libcurl-devel >= 7.61.0
-BuildRequires: smartmet-library-macgyver-devel >= 26.10.16
+BuildRequires: smartmet-library-macgyver-devel >= 26.11.26
 BuildRequires: %{smartmet_sfcgal} >= 1.3.1
 %if %{with tests}
 BuildRequires: smartmet-library-regression
@@ -61,7 +61,7 @@ Requires: geos313
 Requires: proj97
 Requires: libtiff >= 4.1
 Requires: libcurl >= 7.61.0
-Requires: smartmet-library-macgyver >= 26.10.17
+Requires: smartmet-library-macgyver >= 26.11.26
 #TestRequires: %{smartmet_boost}-devel
 #TestRequires: %{smartmet_fmt_devel}
 #TestRequires: gcc-c++
@@ -69,8 +69,8 @@ Requires: smartmet-library-macgyver >= 26.10.17
 #TestRequires: geos313-devel
 #TestRequires: smartmet-timezones >= 26.9.26
 #TestRequires: make
-#TestRequires: smartmet-library-macgyver-devel
-#TestRequires: smartmet-library-macgyver
+#TestRequires: smartmet-library-macgyver-devel >= 26.11.26
+#TestRequires: smartmet-library-macgyver >= 26.11.26
 #TestRequires: smartmet-library-regression
 #TestRequires: smartmet-test-data
 #TestRequires: gtest-devel
