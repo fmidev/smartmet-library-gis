@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Shape.h"
+#include <cstddef>
 #include <list>
 
 class OGRLineString;
@@ -45,6 +46,7 @@ class ShapeClipper
   void clear();
 
   bool empty() const;
+  std::size_t size() const;
   void reconnect();
 
  private:

@@ -1056,6 +1056,18 @@ bool Fmi::ShapeClipper::empty() const
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief The number of parts, for testing whether something was added
+ */
+// ----------------------------------------------------------------------
+
+std::size_t Fmi::ShapeClipper::size() const
+{
+  return itsExteriorRings.size() + itsExteriorLines.size() + itsInteriorRings.size() +
+         itsInteriorLines.size();
+}
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Add a shape to the result
  */
 // ----------------------------------------------------------------------

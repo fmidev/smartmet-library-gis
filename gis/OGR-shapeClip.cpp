@@ -205,6 +205,10 @@ bool linestrings_exterior_not_inside(const OGRPolygon *theGeom,
   if (keep_inside)
     return insideRing;
 
+  // An exterior which touches the shape has already been added in parts
+  if (!clipper.empty())
+    return true;
+
   if (!insideRing)
   {
     theBuilder.add(theGeom->clone());
@@ -229,7 +233,8 @@ bool linestrings_hole(const OGRPolygon *theGeom,
                       GeometryBuilder &theBuilder,
                       const Shape_sptr &theShape,
                       ShapeClipper &clipper,
-                      bool keep_inside)
+                      bool keep_inside,
+                      bool added)
 {
   if (Shape::all_only_inside(holeposition))
   {
@@ -251,8 +256,8 @@ bool linestrings_hole(const OGRPolygon *theGeom,
       return false;
     }
 
-    // Otherwise the hole is outside the box
-    if (!keep_inside)
+    // Otherwise the hole is outside the box. A hole touching the box was added in parts.
+    if (!keep_inside && !added)
       clipper.addExterior(hole->clone());
   }
   return true;
@@ -313,10 +318,12 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
     for (int i = 0, n = theGeom->getNumInteriorRings(); i < n; ++i)
     {
       const auto *hole = theGeom->getInteriorRing(i);
+      const auto parts = clipper.size();
       auto holeposition = do_circle(hole, clipper, theShape, keep_inside, all_exterior);
+      const bool added = (clipper.size() != parts);
 
       if (!linestrings_hole(
-              theGeom, hole, holeposition, theBuilder, theShape, clipper, keep_inside))
+              theGeom, hole, holeposition, theBuilder, theShape, clipper, keep_inside, added))
         return;
     }
 
@@ -370,13 +377,19 @@ bool polygons_exterior_not_inside(const OGRPolygon *theGeom,
     return true;
   }
 
+  // An exterior which touches the shape has already been added in parts, which are
+  // reconnected into the exterior
+
   if (!insideRing)
   {
+    if (!clipper.empty())
+      return true;
     theBuilder.add(theGeom->clone());
     return false;
   }
   // the circle is inside exterior, must keep exterior
-  clipper.addExterior(theGeom->getExteriorRing()->clone());
+  if (clipper.empty())
+    clipper.addExterior(theGeom->getExteriorRing()->clone());
   clipper.addShape();
   return true;
 }
@@ -395,8 +408,18 @@ bool polygons_hole(const OGRPolygon *theGeom,
                    GeometryBuilder &theBuilder,
                    const Shape_sptr &theShape,
                    ShapeClipper &clipper,
-                   bool keep_inside)
+                   bool keep_inside,
+                   bool added)
 {
+  // CUT: a hole which runs along the boundary of the shape without going through it either
+  // surrounds the shape, and there is nothing to cut, or is next to it
+  if (!keep_inside && (holeposition & Shape::Position::Along) != 0 &&
+      theShape->isInsideRing(*hole))
+  {
+    theBuilder.add(theGeom->clone());
+    return false;
+  }
+
   if (Shape::all_only_inside(holeposition))
   {
     if (keep_inside)
@@ -415,8 +438,8 @@ bool polygons_hole(const OGRPolygon *theGeom,
       return false;
     }
 
-    // Otherwise the hole is outside the circle
-    if (!keep_inside)
+    // Otherwise the hole is outside the circle. A hole touching the shape was added in parts.
+    if (!keep_inside && !added)
       clipper.addInterior(hole->clone());
   }
   return true;
@@ -510,9 +533,12 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
     {
       const auto *hole = theGeom->getInteriorRing(i);
 
+      const auto parts = clipper.size();
       auto holeposition = do_circle(hole, clipper, theShape, keep_inside, false);
+      const bool added = (clipper.size() != parts);
 
-      if (!polygons_hole(theGeom, hole, holeposition, theBuilder, theShape, clipper, keep_inside))
+      if (!polygons_hole(
+              theGeom, hole, holeposition, theBuilder, theShape, clipper, keep_inside, added))
         return;
     }
 

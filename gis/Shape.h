@@ -83,7 +83,10 @@ class Shape
     TopLeft = Top | Left,         // 12
     TopRight = Top | Right,       // 24
     BottomLeft = Bottom | Left,   // 36
-    BottomRight = Bottom | Right  // 48
+    BottomRight = Bottom | Right,  // 48
+    // Set by cut() together with Inside when the line never went through the inside of the
+    // shape but ran along its boundary
+    Along = 64
   };
 };
 

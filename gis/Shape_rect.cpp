@@ -30,6 +30,7 @@ struct Shape_rect::LineState
   int start_index = 0;
   double start_x = 0;
   double start_y = 0;
+  bool along = false;  // cut: ran along an edge of the rectangle
 };
 
 // ----------------------------------------------------------------------
@@ -443,7 +444,11 @@ bool Shape_rect::cutOutside(LineState& st, ShapeClipper& theClipper, bool exteri
 #endif
       theClipper.add(line, exterior);
 
-      st.position |= Position::Inside;  // mark we visited inside
+      // Mark we visited inside, unless the segment only ran along an edge
+      if (onSameEdge(prev_pos, st.pos))
+        st.along = true;
+      else
+        st.position |= Position::Inside;
 
       // Start next line from the end intersection point
       st.start_index = st.i;
@@ -461,8 +466,14 @@ bool Shape_rect::cutOutside(LineState& st, ShapeClipper& theClipper, bool exteri
       line->addPoint(st.start_x, st.start_y);
     line->addSubLineString(&st.g, st.start_index, st.i - 1);
     line->addPoint(st.x0, st.y0);
-    if (st.x != st.g.getX(st.i) || st.y != st.g.getY(st.i))
-      st.position |= Position::Inside;
+    // Reaching the vertex on the edge through the inside or along the edge
+    if (different(st.x0, st.y0, st.x, st.y))
+    {
+      if (onSameEdge(getPosition(st.x0, st.y0), st.pos))
+        st.along = true;
+      else
+        st.position |= Position::Inside;
+    }
 #if 0
       std::cout << __LINE__ << " adding " << (exterior ? "ext: " : "int: ")
                 << OGR::exportToWkt(*line) << "\n";
@@ -558,14 +569,24 @@ bool Shape_rect::cutEdge(LineState& st, ShapeClipper& theClipper, bool exterior)
     {
       if (!onSameEdge(prev_pos, st.pos))
         st.position |= Position::Inside;  // visited inside
+      else if (different(st.x, st.y, st.g.getX(st.i - 1), st.g.getY(st.i - 1)))
+        st.along = true;
       continue;
     }
 
     // Clip the outside point to edges
     clip_to_edges(st.x, st.y, st.g.getX(st.i - 1), st.g.getY(st.i - 1));
 
-    if (st.x != st.g.getX(st.i) || st.y != st.g.getY(st.i))
-      st.position |= Position::Inside;
+    // The segment visits the rectangle if it does not leave it at once: it then passes
+    // through the inside or runs along the edge. Leaving from a point which only touches
+    // the rectangle is not a visit.
+    if (different(st.x, st.y, st.g.getX(st.i - 1), st.g.getY(st.i - 1)))
+    {
+      if (onSameEdge(prev_pos, getPosition(st.x, st.y)))
+        st.along = true;
+      else
+        st.position |= Position::Inside;
+    }
 
     st.start_index = st.i;
     st.add_start = true;
@@ -672,6 +693,19 @@ int Shape_rect::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool
 
     LineState st(*theGeom, n);
 
+    // Running along an edge is handled like a visit to the inside, but the caller is told
+    // if the line never went through the inside
+    auto result = [&st]()
+    {
+      if (st.along)
+      {
+        if ((st.position & Position::Inside) == 0)
+          st.position |= Position::Along;
+        st.position |= Position::Inside;
+      }
+      return st.position;
+    };
+
     // Start iterating
 
     while (st.i < n)
@@ -687,15 +721,15 @@ int Shape_rect::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool
       if (st.pos == Position::Outside)
       {
         if (!cutOutside(st, theClipper, exterior))
-          return st.position;
+          return result();
       }
       else if (st.pos == Position::Inside)
       {
         if (cutInside(st, theClipper, exterior))
-          return st.position;
+          return result();
       }
       else if (cutEdge(st, theClipper, exterior))
-        return st.position;
+        return result();
     }
 
     if (st.add_start)
@@ -711,7 +745,7 @@ int Shape_rect::cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool
       theClipper.add(line, exterior);
     }
 
-    return st.position;
+    return result();
   }
   catch (...)
   {

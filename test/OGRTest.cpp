@@ -2925,6 +2925,45 @@ void polycut_shape_rect_touching_hole()
   TEST_PASSED();
 }
 
+// A polygon passing through a corner of the rectangle, and a hole surrounding the rectangle and
+// running along its top edge. Neither goes through the inside of the rectangle.
+void polycut_shape_rect_touching_corner_and_edge()
+{
+  using namespace Fmi;
+
+  Fmi::Shape_sptr shape = std::make_shared<Shape_rect>(0, 0, 10, 10);
+
+  // The areas are those of the GEOS difference
+  const std::pair<const char*, double> tests[] = {
+      // The rectangle is inside the polygon and is cut out of it
+      {"POLYGON ((-5 -5,15 -5,15 5,10 10,5 15,-5 15,-5 -5))", 250},
+      // The rectangle is inside the hole, there is nothing to cut
+      {"POLYGON ((-20 -20,20 -20,20 20,-20 20,-20 -20),(-1 0,5 -1,11 0,11 10,-1 10,-1 0))",
+       1474}};
+
+  for (const auto& test : tests)
+  {
+    const auto* wkt = test.first;
+    OGRGeometry* input = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt, nullptr, &input) != OGRERR_NONE)
+      TEST_FAILED(std::string("Failed to parse ") + wkt);
+    std::unique_ptr<OGRGeometry> in(input);
+    OGR::normalizeWindingOrder(in.get());
+    std::unique_ptr<OGRGeometry> out(OGR::polycut(*in, shape));
+    auto* poly = dynamic_cast<OGRPolygon*>(out.get());
+    if (poly == nullptr)
+      TEST_FAILED(std::string("Input ") + wkt + ": expected a polygon, got " +
+                  OGR::exportToWkt(*out));
+    const double area = poly->get_Area();
+    if (std::abs(area - test.second) > 1e-6)
+      TEST_FAILED(std::string("Input ") + wkt + ": expected area " + std::to_string(test.second) +
+                  ", got " + std::to_string(area) + " for " + OGR::exportToWkt(*out));
+    if (!poly->IsValid())
+      TEST_FAILED(std::string("Input ") + wkt + ": invalid result " + OGR::exportToWkt(*out));
+  }
+  TEST_PASSED();
+}
+
 // The spike of polyclip_spike clipped with a rectangle shape
 void polyclip_shape_rect_spike()
 {
@@ -3018,6 +3057,7 @@ class tests : public tframe::tests
     TEST(linecut_shape_rect);
     TEST(polycut_shape_rect);
     TEST(polycut_shape_rect_touching_hole);
+    TEST(polycut_shape_rect_touching_corner_and_edge);
     TEST(polyclip_shape_rect_spike);
     TEST(polyclip_shape_circle_accuracy);
     TEST(exportToSvg_wiki_examples);
