@@ -41,20 +41,70 @@ OGRGeometry* result = Fmi::OGR::polycut(*geom, box, maxSegmentLength);
 
 The returned pointer is owned by the caller and must be deleted.
 
+### How polygons are clipped into polygons
+
+`polyclip` and `polycut` with a `Box` or a `Shape_rect`, and the polygon clipping of
+`GeometryProjector`, are done by `RectPolygonClipper` (`RectPolygonClipper.h`):
+
+1. Each ring is oriented so that the polygon is on its left hand side (exterior
+   counter-clockwise, holes clockwise), and divided into the parts inside the open rectangle
+   (clipping) or outside the closed rectangle (cutting). Segments along the rectangle edges are
+   dropped, and a ring which touches the boundary is divided at the touching point.
+2. The ends of the parts are sorted along the rectangle boundary. Parts which meet the boundary
+   at the same point are ordered by their direction.
+3. The end of each part is connected to the next start of a part in the direction of travel
+   which keeps the result on the left hand side: counter-clockwise when clipping, clockwise when
+   cutting. The corners passed on the way are added, and the new edges are divided if a
+   maximum segment length was given.
+4. A connected ring which passes through the same point twice is divided into separate rings.
+   For example a hole touching the rectangle from the inside becomes a hole of the clipped
+   polygon again.
+5. If nothing goes through the boundary, the rectangle is either inside the polygon (the
+   rectangle itself is the clipping result, or a new hole when cutting), inside a hole or
+   outside the polygon.
+
+The results are valid polygons whose exteriors are counter-clockwise and holes clockwise,
+whatever the orientation of the input. Each ring starts from its lexicographically smallest
+vertex. A polygon which is not changed is returned as it is. One case is not handled: if a
+hole touches both the exterior and the rectangle boundary, the result should be divided into
+two polygons, but is returned as one polygon with a hole touching the exterior twice. The area
+covered is still correct.
+
+The algorithm has been compared with the general overlay of GEOS (`OverlayNG`,
+`OGRGeometry::Intersection` and `Difference` with the rectangle as an ordinary polygon) in
+randomized tests, see `test/OGRTest.cpp` and `test/GeometryProjectorTest.cpp`. Note that the
+rectangle clipping of GEOS (`RectangleIntersection`, `GEOSClipByRect`) is derived from the
+earlier version of this code and is not an independent reference.
+
 ### Numerical robustness
 
 The points where segments cross the box edges are calculated with double-double precision
 (`EdgeIntersection.h`) from the original segment end points, so they are practically correctly
 rounded. Rounding is monotonic, so the crossings of different segments can coincide but never
 swap their order along an edge. A segment starting in a corner region enters the box through the
-edge it crosses last; the crossing parameters are compared with double-double precision too. A swapped exit and entry point would otherwise cause a sliver
-just outside the box to be reconnected around the entire box.
+edge it crosses last; the crossing parameters are compared with double-double precision too. A
+swapped exit and entry point would otherwise cause a sliver just outside the box to be
+reconnected around the entire box. Crossings which coincide are ordered by the directions of the
+segments.
 
-Coinciding crossings mean that a ring touches the box at a single point. When clipping, a
-closed piece oriented like the result rings is complete, while one oriented against them is a
-part of a hole, and the box edges are walked around it. Collapsed slivers with less than four
-points are discarded. Rings touching the box at a single point are returned as self-touching
-rings, as before.
+`GeometryProjector` clips rings whose coordinates come from a projection and are therefore not
+exact: an edge and a vertex of another ring at the same point of the box edge before the
+projection are not quite at the same point after it. It uses `RectPolygonClipper::RunConnector`,
+which takes the ends of the parts within a tolerance of each other (`1e-7` of the box size,
+at most `1e-4` units, 0.1 mm for metric projections) to be at the same point, and takes two parts which begin and end at the same
+point in the same direction to have nothing between them (a ring collapsed into a line by the
+projection). A ring which is inside the box is kept as an exterior or a hole as given, whatever
+its orientation after the projection.
+
+### Lines
+
+`lineclip` and `linecut`, also when they turn polygons into lines, use the Cohen-Sutherland
+style segment classification described at the top of `OGR-clip.cpp` (`Shape_rect.cpp` for
+shapes). The pieces are collected by `RectClipper` (`ShapeClipper` for shapes), which only
+joins the pieces whose end points match, for example the first and last piece of a ring which
+started inside the box. A line which goes into the box and straight back out (a spike) is kept,
+since it has a length. Pieces joined into a closed line with less than four points (a collapsed
+sliver) are discarded.
 
 ---
 
@@ -87,7 +137,7 @@ OGRGeometry* result = Fmi::OGR::polycut(*geom, shape, maxSegmentLength);
 
 ### Shape_rect
 
-Cohen-Sutherland line clipping extended to polygons. Handles all nine position cases for line segments (in-in, in-edge, in-out, edge-in, edge-edge, edge-out, out-in, out-edge, out-out).
+A rectangle given as a shape. Lines are clipped with Cohen-Sutherland style clipping, which handles all nine position cases for line segments (in-in, in-edge, in-out, edge-in, edge-edge, edge-out, out-in, out-edge, out-out). Polygons are clipped into polygons by `RectPolygonClipper` exactly like with a `Box`, see above.
 
 ```cpp
 auto shape = std::make_shared<Fmi::Shape_rect>(x1, y1, x2, y2);
@@ -363,6 +413,8 @@ OGRLinearRing* makeRing(double maxSegLen) const;
 OGRLinearRing* makeHole(double maxSegLen) const;
 ```
 
+`Shape_circle` and `Shape_sphere` implement all of these: their polygons are clipped by `ShapeClipper`, which connects the clipped parts of the rings along the shape with `search_cw`/`search_ccw` and `connectPoints_cw`/`connectPoints_ccw`. `Shape_rect` implements only the clipping of lines, the position and containment tests and `makeRing`/`makeHole`, since its polygons are clipped by `RectPolygonClipper`.
+
 To implement a custom clipping shape, subclass `Fmi::Shape` and implement these methods. Pass the shape via `std::make_shared<MyShape>(...)` to any `lineclip`/`polyclip`/`linecut`/`polycut` overload.
 
 Position constants mirror those in `Box`:
@@ -409,6 +461,14 @@ Use `Fmi::OGR::importFromGeos` to convert a GEOS geometry to an OGR geometry.
 
 ## Internal: Ring Reconnection
 
-After clipping, the library may produce a set of open linestrings that together form closed rings. The reconnection logic merges linestrings whose endpoints match, and converts closed linestrings into `OGRLinearRing`. This is transparent to the caller but important to understand when debugging unexpected geometry types in output.
+Three classes connect the pieces left by clipping:
 
-The `ShapeClipper` container accumulates rings and open linestrings separately; `GeometryBuilder` then assembles them into the minimal output type.
+| Class | Used for | What it does |
+|---|---|---|
+| `RectPolygonClipper` | `polyclip`/`polycut` with a `Box` or `Shape_rect`, `GeometryProjector` | Clips the rings itself and connects the parts along the rectangle boundary into valid polygons, see above |
+| `RectClipper` | `lineclip`/`linecut` with a `Box` | Collects the clipped lines and joins those whose end points match; a line closed this way becomes a ring. Does not walk the box edges |
+| `ShapeClipper` | everything with `Shape_circle` and `Shape_sphere`, `lineclip`/`linecut` with `Shape_rect` | Collects rings and open linestrings separately, joins lines whose end points match, and for polygons connects the lines along the circle with the methods of the shape |
+
+`GeometryBuilder` then assembles the output of each into the minimal output type. This is transparent to the caller but important to understand when debugging unexpected geometry types in output.
+
+`ShapeClipper` returns a ring which touches a circle or a sphere at a single point as a ring touching itself, so its results are not always valid polygons.
