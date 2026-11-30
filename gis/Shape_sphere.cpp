@@ -900,65 +900,109 @@ bool Shape_sphere::isRingInside(const OGRLinearRing& theRing) const
 
 // ----------------------------------------------------------------------
 /*!
- * \brief Search for matching line segment clockwise (clipping)
+ * \brief The angle of a point on the edge of the shape, false if the point is not on the edge
+ *
+ * The functions edgeAngle, searchLimit and angleDifference define how the next line along
+ * the edge is searched for. ShapeClipper uses them to find the line from sorted angles
+ * when there are many lines, the result must be the same as from search_cw and search_ccw.
  */
 // ----------------------------------------------------------------------
 
-LineIterator Shape_sphere::search_cw(OGRLinearRing* /*ring*/,
-                                     std::list<OGRLineString*>& lines,
-                                     double x1,
-                                     double y1,
-                                     double& x2,
-                                     double& y2) const
+bool Shape_sphere::edgeAngle(double x, double y, double &angle) const
+{
+  double xx = x;
+  double yy = y;
+  getMetricCoordinates(x, y, xx, yy);
+  return isOnEdge(xx, yy, angle);
+}
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief The angle difference a line must be below to be chosen
+ *
+ * Sometimes the best option is to connect the end points of the current line, which
+ * starts from x2,y2 and ends at angle1.
+ */
+// ----------------------------------------------------------------------
+
+double Shape_sphere::searchLimit(bool cw, double angle1, double x2, double y2) const
+{
+  double bestAngleDiff = 1000;
+  double angle2 = 0;
+
+  if (!edgeAngle(x2, y2, angle2))
+    return bestAngleDiff;
+
+  if (cw)
+    return end_connection_angle_diff(angle1, angle2, bestAngleDiff);
+
+  double angleDiff = angle2 - angle1;
+  if (angleDiff > PI && angle2 < angle1)
+    angleDiff = PI2 - angleDiff;
+
+  if (angleDiff < -PI)
+    angleDiff = PI2 + angleDiff;
+
+  return angleDiff;
+}
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief The angle to travel along the edge from angle1 to angle2 in the given direction
+ */
+// ----------------------------------------------------------------------
+
+double Shape_sphere::angleDifference(bool cw, double angle1, double angle2)
+{
+  if (cw)
+  {
+    if (angle2 > angle1)
+      return PI2 - (angle2 - angle1);
+    return angle1 - angle2;
+  }
+  if (angle2 < angle1)
+    return PI2 - (angle1 - angle2);
+  return angle2 - angle1;
+}
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief Search for the next line in the given direction by studying all the lines
+ */
+// ----------------------------------------------------------------------
+
+LineIterator Shape_sphere::search(bool cw,
+                                  std::list<OGRLineString *> &lines,
+                                  double x1,
+                                  double y1,
+                                  double &x2,
+                                  double &y2) const
 {
   try
   {
-    double xx1 = x1;
-    double yy1 = y1;
-    double xx2 = x2;
-    double yy2 = y2;
-    getMetricCoordinates(x1, y1, xx1, yy1);
-    getMetricCoordinates(x2, y2, xx2, yy2);
-
     auto best = lines.end();
     double angle1 = 0;
 
-    if (!isOnEdge(xx1, yy1, angle1))
+    if (!edgeAngle(x1, y1, angle1))
       return best;
 
-    double angle2 = 0;
-    double bestAngleDiff = 1000;
-    // Sometimes the best option is to connect the end points
-    // of the current line.
-    if (isOnEdge(xx2, yy2, angle2))
-      bestAngleDiff = end_connection_angle_diff(angle1, angle2, bestAngleDiff);
+    double bestAngleDiff = searchLimit(cw, angle1, x2, y2);
 
     for (auto iter = lines.begin(); iter != lines.end(); ++iter)
     {
-      double x = (*iter)->getX(0);
-      double y = (*iter)->getY(0);
-      double xx = x;
-      double yy = y;
-      getMetricCoordinates(x, y, xx, yy);
+      const double x = (*iter)->getX(0);
+      const double y = (*iter)->getY(0);
+      double angle2 = 0;
 
-      if (isOnEdge(xx, yy, angle2))
+      if (edgeAngle(x, y, angle2))
       {
-        double angleDiff = angle1 - angle2;
-        if (angle2 > angle1)
-          angleDiff = PI2 - (angle2 - angle1);
-
-        // printf("Angles %f,%f => %f,%f  %f %f %f\n",x1,y1,x,y,angle1,angle2,bestAngleDiff);
-
+        const double angleDiff = angleDifference(cw, angle1, angle2);
         if (angleDiff < bestAngleDiff)
         {
           x2 = x;
           y2 = y;
           best = iter;
           bestAngleDiff = angleDiff;
-          if (angle2 > angle1)
-            angle2 = angle2 - 2 * PI;
-          // printf("++ BEST ANGLE %f %f => %f,%f   %f %f
-          // %f\n",x1,y1,x2,y2,angle1,angle2,bestAngleDiff);
         }
       }
     }
@@ -972,79 +1016,34 @@ LineIterator Shape_sphere::search_cw(OGRLinearRing* /*ring*/,
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief Search for matching line segment clockwise (clipping)
+ */
+// ----------------------------------------------------------------------
+
+LineIterator Shape_sphere::search_cw(OGRLinearRing * /* ring */,
+                                     std::list<OGRLineString *> &lines,
+                                     double x1,
+                                     double y1,
+                                     double &x2,
+                                     double &y2) const
+{
+  return search(true, lines, x1, y1, x2, y2);
+}
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Search for matching line segment counter-clockwise (cutting)
  */
 // ----------------------------------------------------------------------
 
-LineIterator Shape_sphere::search_ccw(OGRLinearRing* /*ring*/,
-                                      std::list<OGRLineString*>& lines,
+LineIterator Shape_sphere::search_ccw(OGRLinearRing * /* ring */,
+                                      std::list<OGRLineString *> &lines,
                                       double x1,
                                       double y1,
-                                      double& x2,
-                                      double& y2) const
+                                      double &x2,
+                                      double &y2) const
 {
-  try
-  {
-    double xx1 = x1;
-    double yy1 = y1;
-    double xx2 = x2;
-    double yy2 = y2;
-    getMetricCoordinates(x1, y1, xx1, yy1);
-    getMetricCoordinates(x2, y2, xx2, yy2);
-
-    auto best = lines.end();
-    double angle1 = 0;
-
-    if (isOnEdge(xx1, yy1, angle1))
-    {
-      double angle2 = 0;
-      double bestAngleDiff = 1000;
-
-      if (isOnEdge(xx2, yy2, angle2))
-      {
-        double angleDiff = angle2 - angle1;
-        if (angleDiff > PI && angle2 < angle1)
-          angleDiff = PI2 - angleDiff;
-
-        if (angleDiff < -PI)
-          angleDiff = PI2 + angleDiff;
-
-        bestAngleDiff = angleDiff;
-      }
-
-      for (auto iter = lines.begin(); iter != lines.end(); ++iter)
-      {
-        double x = (*iter)->getX(0);
-        double y = (*iter)->getY(0);
-        double xx = x;
-        double yy = y;
-        getMetricCoordinates(x, y, xx, yy);
-
-        if (isOnEdge(xx, yy, angle2))
-        {
-          // printf("Angles %f,%f => %f,%f  %f %f %f\n",x1,y1,x,y,angle1,angle2,bestAngleDiff);
-          double angleDiff = angle2 - angle1;
-          if (angle2 < angle1)
-            angleDiff = PI2 - (angle1 - angle2);
-
-          if (angleDiff < bestAngleDiff)
-          {
-            x2 = x;
-            y2 = y;
-            best = iter;
-            bestAngleDiff = angleDiff;
-            // printf("-- BEST ANGLE %f %f => %f,%f   %f %f
-            // %f\n",x1,y1,x2,y2,angle1,angle2,bestAngleDiff);
-          }
-        }
-      }
-    }
-    return best;
-  }
-  catch (...)
-  {
-    throw Fmi::Exception::Trace(BCP, "Operation failed!");
-  }
+  return search(false, lines, x1, y1, x2, y2);
 }
 
 bool Shape_sphere::connectPoints_cw(OGRLinearRing& ring,

@@ -53,9 +53,20 @@ class Shape_circle : public Shape
                           double &x2,
                           double &y2) const override;
 
+  // For searching the next line along the edge, see ShapeClipper
+  bool edgeAngle(double x, double y, double &angle) const;
+  double searchLimit(bool cw, double angle1, double x2, double y2) const;
+  static double angleDifference(bool cw, double angle1, double angle2);
+
   void print(std::ostream &stream) override;
 
  protected:
+  LineIterator search(bool cw,
+                      std::list<OGRLineString *> &lines,
+                      double x1,
+                      double y1,
+                      double &x2,
+                      double &y2) const;
   int getLineIntersectionPoints(double aX,
                                 double aY,
                                 double bX,

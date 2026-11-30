@@ -2,7 +2,9 @@
 #include "ClipperTools.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
+#include "Shape_circle.h"
 #include "Shape_rect.h"
+#include "Shape_sphere.h"
 #include <boost/functional/hash.hpp>
 #include <boost/math/constants/constants.hpp>
 #include <macgyver/Exception.h>
@@ -12,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <ogr_geometry.h>
+#include <set>
 #include <string>
 #include <typeinfo>
 #include <unordered_map>
@@ -425,6 +428,193 @@ class RectangleLines
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief The lines not yet connected into rings for a shape with a round edge
+ *
+ * The position of a point on the edge of a circle or a sphere is an angle. The next line
+ * along the edge is the one whose start point has the smallest angle difference to the end
+ * of the ring in the direction of travel, and the first such line in the original order if
+ * there are several. The shape searches for it by calculating the difference for all the
+ * remaining lines. Here the angles of the start points are kept sorted when there are many
+ * lines, and the same line is found from the neighbours of the angle of the end of the ring.
+ */
+// ----------------------------------------------------------------------
+
+template <typename RoundShape>
+class AngleLines
+{
+ public:
+  using Handle = std::size_t;
+
+  AngleLines(const RoundShape &shape, const OGRLineStringList &lines)
+      : itsShape(shape),
+        itsLines(lines.begin(), lines.end()),
+        itsAngles(lines.size(), std::numeric_limits<double>::quiet_NaN()),
+        itsSorted(lines.size() > ClipperTools::max_scanned_lines)
+  {
+    for (std::size_t i = 0; i < itsLines.size(); i++)
+    {
+      // A line which does not start from the edge is never chosen, and neither is one
+      // whose angle is not a number since all comparisons with it fail
+      double angle = 0;
+      if (itsLines[i]->getNumPoints() > 0 &&
+          itsShape.edgeAngle(itsLines[i]->getX(0), itsLines[i]->getY(0), angle) &&
+          !std::isnan(angle))
+      {
+        itsAngles[i] = angle;
+        if (itsSorted)
+          itsTree.insert({angle, i});
+      }
+    }
+  }
+
+  // Take ownership of the first remaining line, or return null
+  OGRLineString *pop_front()
+  {
+    while (itsFront < itsLines.size() && itsLines[itsFront] == nullptr)
+      ++itsFront;
+    return (itsFront < itsLines.size() ? release(itsFront) : nullptr);
+  }
+
+  // x2,y2 is the start point of the ring on input
+  Handle search(OGRLinearRing & /* ring */, bool cw, double x1, double y1, double &x2, double &y2)
+  {
+    double angle1 = 0;
+    if (!itsShape.edgeAngle(x1, y1, angle1) || std::isnan(angle1))
+      return ClipperTools::npos;
+
+    const double limit = itsShape.searchLimit(cw, angle1, x2, y2);
+
+    const auto best = (itsSorted ? find_sorted(cw, angle1, limit) : find_scanned(cw, angle1, limit));
+    if (best != ClipperTools::npos)
+    {
+      x2 = itsLines[best]->getX(0);
+      y2 = itsLines[best]->getY(0);
+    }
+    return best;
+  }
+
+  bool found(Handle handle) const { return handle != ClipperTools::npos; }
+  const OGRLineString &line(Handle handle) const { return *itsLines[handle]; }
+
+  // Take ownership of a line
+  OGRLineString *release(Handle handle)
+  {
+    auto *line = itsLines[handle];
+    if (itsSorted && !std::isnan(itsAngles[handle]))
+      itsTree.erase({itsAngles[handle], handle});
+    itsLines[handle] = nullptr;
+    return line;
+  }
+
+  // All the lines in the original order, null if already used
+  const ClipperTools::Lines &lines() const { return itsLines; }
+
+ private:
+  using Entry = std::pair<double, std::size_t>;  // angle and the original position
+  using Tree = std::set<Entry>;
+
+  double difference(bool cw, double angle1, double angle2) const
+  {
+    return RoundShape::angleDifference(cw, angle1, angle2);
+  }
+
+  // Study all the remaining lines like the shape does
+  std::size_t find_scanned(bool cw, double angle1, double limit) const
+  {
+    auto best = ClipperTools::npos;
+    double best_diff = limit;
+    for (std::size_t i = 0; i < itsLines.size(); i++)
+    {
+      if (itsLines[i] == nullptr || std::isnan(itsAngles[i]))
+        continue;
+      const double diff = difference(cw, angle1, itsAngles[i]);
+      if (diff < best_diff)
+      {
+        best_diff = diff;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  // The angles are in two groups: those met before passing the zero angle, and those met
+  // after it. In both groups the difference grows when moving away from angle1 in the
+  // direction of travel, hence the smallest difference of a group belongs to the angle
+  // nearest to angle1 in that direction. Different angles may still produce the same
+  // difference due to rounding, hence all the angles with the smallest difference are
+  // studied to find the first line in the original order.
+  std::size_t find_sorted(bool cw, double angle1, double limit) const
+  {
+    if (itsTree.empty())
+      return ClipperTools::npos;
+
+    // The best candidate of each group: when going clockwise the largest angle of those at
+    // most angle1 and of those above it, when going counter-clockwise the smallest angle of
+    // those at least angle1 and of those below it. The second iterator of a group is where
+    // going through the group away from the candidate must stop.
+    using Iter = Tree::const_iterator;
+    std::pair<Iter, Iter> groups[2];
+    int ngroups = 0;
+
+    if (cw)
+    {
+      const auto split = itsTree.upper_bound({angle1, ClipperTools::npos});
+      if (split != itsTree.begin())
+        groups[ngroups++] = {std::prev(split), itsTree.begin()};
+      if (split != itsTree.end())
+        groups[ngroups++] = {std::prev(itsTree.end()), split};
+    }
+    else
+    {
+      const auto split = itsTree.lower_bound({angle1, 0});
+      if (split != itsTree.end())
+        groups[ngroups++] = {split, itsTree.end()};
+      if (split != itsTree.begin())
+        groups[ngroups++] = {itsTree.begin(), split};
+    }
+
+    double best_diff = difference(cw, angle1, groups[0].first->first);
+    if (ngroups > 1)
+      best_diff = std::min(best_diff, difference(cw, angle1, groups[1].first->first));
+
+    if (!(best_diff < limit))
+      return ClipperTools::npos;
+
+    auto best = ClipperTools::npos;
+    for (int g = 0; g < ngroups; g++)
+    {
+      auto it = groups[g].first;
+      const auto last = groups[g].second;
+      while (difference(cw, angle1, it->first) == best_diff)
+      {
+        best = std::min(best, it->second);
+        if (cw)
+        {
+          if (it == last)
+            break;
+          --it;
+        }
+        else
+        {
+          ++it;
+          if (it == last)
+            break;
+        }
+      }
+    }
+    return best;
+  }
+
+  const RoundShape &itsShape;
+  ClipperTools::Lines itsLines;    // null when connected to a ring
+  std::vector<double> itsAngles;   // NaN if the line can never be chosen
+  bool itsSorted;                  // are there enough lines for sorting the angles
+  Tree itsTree;                    // the angles of the remaining lines if sorted
+  std::size_t itsFront = 0;
+};
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Extend an open ring to the next line along the shape edge, or close it
  *
  * No linestring to move onto found next - meaning we'd either move to the next
@@ -525,6 +715,32 @@ void connect_lines(const Fmi::Shape &shape,
       Fmi::OGR::normalize(*ring);
       theRings.push_back(ring.release());
     }
+  }
+}
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief Connect the lines into rings along the edge of a circle or a sphere
+ */
+// ----------------------------------------------------------------------
+
+template <typename RoundShape>
+void connect_round_shape(const RoundShape &shape,
+                         std::list<OGRLinearRing *> &theRings,
+                         OGRLineStringList &theLines,
+                         bool cw,
+                         double theMaximumSegmentLength)
+{
+  AngleLines<RoundShape> lines(shape, theLines);
+  try
+  {
+    connect_lines(shape, theRings, lines, cw, theMaximumSegmentLength);
+  }
+  catch (...)
+  {
+    // The used lines have been deleted
+    remove_used_lines(theLines, lines.lines());
+    throw;
   }
 }
 
@@ -991,6 +1207,18 @@ void Fmi::ShapeClipper::connectLines(std::list<OGRLinearRing *> &theRings,
       throw;
     }
   }
+  else if (typeid(shape) == typeid(Shape_circle))
+    connect_round_shape(static_cast<const Shape_circle &>(shape),
+                        theRings,
+                        theLines,
+                        cw,
+                        theMaximumSegmentLength);
+  else if (typeid(shape) == typeid(Shape_sphere))
+    connect_round_shape(static_cast<const Shape_sphere &>(shape),
+                        theRings,
+                        theLines,
+                        cw,
+                        theMaximumSegmentLength);
   else
   {
     ListedLines lines(shape, theLines);
