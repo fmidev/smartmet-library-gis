@@ -4,7 +4,7 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.11.27
+Version: 26.11.30
 Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
@@ -138,6 +138,20 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-1.fmi
+- Rectangle clipping and cutting are much faster for polygons which cross the box hundreds of
+  times or have a large number of holes: the lines are reconnected and the holes assigned
+  without comparing everything with everything. The results do not change
+- Rectangle clipping and cutting: a segment entering the box from a corner region now enters
+  through the edge it crosses last, decided with double-double precision. The rounded crossing
+  with the other edge could fall exactly on the corner, up to 1e-4 from the true entry point
+  for a segment nearly parallel to an edge
+- Line clipping keeps a line which goes into the box and straight back out. The spike removal
+  of the 2021 fix and the collapsed sliver removal of 26.11.13-3 now apply only to polygons
+- Randomized tests now cover five boxes (unit, web mercator tiles at zoom 10 and 0, degrees and
+  a tiny box), corner regions, the symmetric difference with the exact result, and lineclip
+  and linecut of lines and polygon boundaries
+
 * Fri Nov 27 2026 Andris Pavēnis <andris.pavenis@fmi.fi> 26.11.27-1.fmi
 - Add cancelation check in possibly long operations
 
