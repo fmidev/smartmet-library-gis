@@ -100,7 +100,8 @@ its orientation after the projection.
 
 `lineclip` and `linecut`, also when they turn polygons into lines, use the Cohen-Sutherland
 style segment classification described at the top of `OGR-clip.cpp` (`Shape_rect.cpp` for
-shapes). The pieces are collected by `ClipBuilder` (`ShapeClipper` for shapes), which only
+a rectangle shape; circles and spheres split the segments at the exact intersections with
+`CirclePolygonClipper::clipLine`). The pieces are collected by `ClipBuilder` (`ShapeClipper` for shapes), which only
 joins the pieces whose end points match, for example the first and last piece of a ring which
 started inside the box. A line which goes into the box and straight back out (a spike) is kept,
 since it has a length. Pieces joined into a closed line with less than four points (a collapsed
@@ -145,7 +146,9 @@ auto shape = std::make_shared<Fmi::Shape_rect>(x1, y1, x2, y2);
 
 ### Shape_circle
 
-Angle-parametrised circular region in projected coordinates. Uses distance from centre for inside/outside tests. The border step (default π/180 radians) controls the angular resolution of the ring that is added when a polygon is closed along the circle boundary.
+Angle-parametrised circular region in projected coordinates. Uses distance from centre for inside/outside tests. The border step (default π/180 radians) is the largest angle of a chord added along the circle boundary when a polygon is clipped; a positive maximum segment length limits the chords further.
+
+Polygons are clipped by `CirclePolygonClipper`, which works like `RectPolygonClipper` with the angle as the position along the boundary: the rings are split at the exact intersections, at their vertices on the circle and at the points where an edge touches the circle tangentially; the parts inside (clipping) or outside (cutting) are sorted by angle, ties at the same point by their direction, and the end of each part is connected along the circle to the next start, counter-clockwise when clipping and clockwise when cutting. Rings touching themselves are split, so the results are valid: for example a hole touching the circle from the inside at two points divides the clipped circle into two polygons. Exteriors are counter-clockwise and holes clockwise. Tested in `OGRTest` (`poly*_shape_circle_randomized`, `poly*_shape_sphere_randomized`, `lineclip_shape_circle_randomized`) against `OverlayNG` with the circle as a polygon of 3600 vertices, on lattice polygons with vertices on the circle, tangents and holes crossing it.
 
 ```cpp
 auto shape = std::make_shared<Fmi::Shape_circle>(centerX, centerY, radius);
@@ -153,11 +156,11 @@ auto shape = std::make_shared<Fmi::Shape_circle>(centerX, centerY, radius);
 
 ### Shape_sphere
 
-Geographic sphere defined by a centre in WGS84 lon/lat and a radius in degrees. Internally works in azimuthal equidistant projection to perform Euclidean distance calculations; converts back to geographic coordinates for output.
+Geographic circle defined by a centre in WGS84 lon/lat and a radius in metres. Internally works in the azimuthal equidistant projection centred at the centre, where the shape is a planar circle: the vertices are projected, clipped with `CirclePolygonClipper` (arcs in steps of 0.5 degrees) as straight edges in that projection, and the results projected back to geographic coordinates. The maximum segment length is not used.
 
 ```cpp
 // Centre at Helsinki (25°E, 60°N), radius 500 km ≈ 4.5°
-auto shape = std::make_shared<Fmi::Shape_sphere>(25.0, 60.0, 4.5);
+auto shape = std::make_shared<Fmi::Shape_sphere>(25.0, 60.0, 50000);
 ```
 
 Use `Shape_sphere` instead of `Shape_circle` when the input geometries are in geographic (lat/lon) coordinates, because a circle in projected space is not a circle on the sphere.
@@ -397,10 +400,6 @@ All clip/cut shapes inherit from `Fmi::Shape`. The key virtual methods are:
 int clip(const OGRLineString*, ShapeClipper&, bool exterior) const;
 int cut(const OGRLineString*, ShapeClipper&, bool exterior) const;
 
-// Connect two boundary points clockwise / counter-clockwise around the shape edge
-bool connectPoints_cw(OGRLinearRing&, x1, y1, x2, y2, maxSegLen) const;
-bool connectPoints_ccw(OGRLinearRing&, x1, y1, x2, y2, maxSegLen) const;
-
 // Position of a point relative to the shape
 int getPosition(double x, double y) const;
 
@@ -413,9 +412,7 @@ OGRLinearRing* makeRing(double maxSegLen) const;
 OGRLinearRing* makeHole(double maxSegLen) const;
 ```
 
-`Shape_circle` and `Shape_sphere` implement all of these: their polygons are clipped by `ShapeClipper`, which connects the clipped parts of the rings along the shape with `search_cw`/`search_ccw` and `connectPoints_cw`/`connectPoints_ccw`. `Shape_rect` implements only the clipping of lines, the position and containment tests and `makeRing`/`makeHole`, since its polygons are clipped by `RectPolygonClipper`.
-
-To implement a custom clipping shape, subclass `Fmi::Shape` and implement these methods. Pass the shape via `std::make_shared<MyShape>(...)` to any `lineclip`/`polyclip`/`linecut`/`polycut` overload.
+These are used for lines only. Polygons are clipped by an algorithm of each shape, chosen in `OGR-shapeClip.cpp`: `RectPolygonClipper` for `Shape_rect`, `CirclePolygonClipper` for `Shape_circle` and `Shape_sphere` (`clipPolygon`). A custom shape can clip lines with these methods, but `polyclip`/`polycut` throw for it unless a polygon algorithm is added there.
 
 Position constants mirror those in `Box`:
 
@@ -467,8 +464,7 @@ Three classes connect the pieces left by clipping:
 |---|---|---|
 | `RectPolygonClipper` | `polyclip`/`polycut` with a `Box` or `Shape_rect`, `GeometryProjector` | Clips the rings itself and connects the parts along the rectangle boundary into valid polygons, see above |
 | `ClipBuilder` | `lineclip`/`linecut` with a `Box` | Collects the clipped lines and joins those whose end points match; a line closed this way becomes a ring. Does not walk the box edges |
-| `ShapeClipper` | everything with `Shape_circle` and `Shape_sphere`, `lineclip`/`linecut` with `Shape_rect` | Collects rings and open linestrings separately, joins lines whose end points match, and for polygons connects the lines along the circle with the methods of the shape |
+| `CirclePolygonClipper` | `polyclip`/`polycut` with `Shape_circle` and `Shape_sphere` | Like `RectPolygonClipper` with the angle as the position on the circle, see Shape_circle |
+| `ShapeClipper` | `lineclip`/`linecut` with any shape | Collects rings and open linestrings separately and joins lines whose end points match. Does not walk the shape boundary |
 
 `GeometryBuilder` then assembles the output of each into the minimal output type. This is transparent to the caller but important to understand when debugging unexpected geometry types in output.
-
-`ShapeClipper` returns a ring which touches a circle or a sphere at a single point as a ring touching itself, so its results are not always valid polygons.

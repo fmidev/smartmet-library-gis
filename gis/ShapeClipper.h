@@ -28,8 +28,6 @@ class ShapeClipper
   ShapeClipper(ShapeClipper &&other) = delete;
   ShapeClipper &operator=(ShapeClipper &&other) = delete;
 
-  void addShape();  // add a shape as exterior or interior depending on KeepInsideFlag
-
   void add(OGRLineString *theLine, bool exterior);
 
   void addExterior(OGRLinearRing *theRing);
@@ -40,7 +38,6 @@ class ShapeClipper
 
   bool getKeepInsideFlag() const { return itsKeepInsideFlag; }
 
-  void reconnectWithShape(double theMaximumSegmentLength);
   void reconnectWithoutShape();
   void release(GeometryBuilder &theBuilder);
   void clear();
@@ -50,16 +47,10 @@ class ShapeClipper
   void reconnect();
 
  private:
-  void connectLines(std::list<OGRLinearRing *> &theRings,
-                    std::list<OGRLineString *> &theLines,
-                    double theMaximumSegmentLength,
-                    bool keep_inside,
-                    bool exterior);
   void reconnectLines(std::list<OGRLineString *> &lines, bool exterior);
 
   Shape_sptr itsShape;
   bool itsKeepInsideFlag;
-  bool itsAddShapeFlag;
 
   std::list<OGRLinearRing *> itsExteriorRings;
   std::list<OGRLineString *> itsExteriorLines;

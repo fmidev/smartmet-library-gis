@@ -349,55 +349,6 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
  */
 // ----------------------------------------------------------------------
 
-bool polygons_exterior_not_inside(const OGRPolygon *theGeom,
-                                  GeometryBuilder &theBuilder,
-                                  const Shape_sptr &theShape,
-                                  ShapeClipper &clipper,
-                                  bool keep_inside)
-{
-  // CLIP:
-  // -if the circle inside exterior, the circle becomes part of new exterior ; ADD_CIRCLE
-  // -if the circle outside exterior, return empty result
-  // CUT:
-  // - if the circle inside exterior, the circle becomes part of new holes ; ADD_CIRCLE
-  // - if the circle outside exterior, return input as is
-
-  bool insideRing = theShape->isInsideRing(*theGeom->getExteriorRing());
-
-  if (keep_inside)
-  {
-    if (!insideRing)
-    {
-      // No vertex is strictly inside, and the shape is not inside the ring.
-      // If do_circle produced no clipped segments, the ring truly misses the box.
-      // If it did produce segments, ring edges cross the box — proceed with reconnect.
-      if (clipper.empty())
-        return false;
-    }
-    else
-    {
-      clipper.addShape();
-    }
-    return true;
-  }
-
-  // An exterior which touches the shape has already been added in parts, which are
-  // reconnected into the exterior
-
-  if (!insideRing)
-  {
-    if (!clipper.empty())
-      return true;
-    theBuilder.add(theGeom->clone());
-    return false;
-  }
-  // the circle is inside exterior, must keep exterior
-  if (clipper.empty())
-    clipper.addExterior(theGeom->getExteriorRing()->clone());
-  clipper.addShape();
-  return true;
-}
-
 // ----------------------------------------------------------------------
 /*!
  * \brief Handle a hole of a polygon when clipping to polygons
@@ -405,49 +356,6 @@ bool polygons_exterior_not_inside(const OGRPolygon *theGeom,
  * Returns false if the result is complete.
  */
 // ----------------------------------------------------------------------
-
-bool polygons_hole(const OGRPolygon *theGeom,
-                   const OGRLinearRing *hole,
-                   int holeposition,
-                   GeometryBuilder &theBuilder,
-                   const Shape_sptr &theShape,
-                   ShapeClipper &clipper,
-                   bool keep_inside,
-                   bool added)
-{
-  // CUT: a hole which runs along the boundary of the shape without going through it either
-  // surrounds the shape, and there is nothing to cut, or is next to it
-  if (!keep_inside && (holeposition & Shape::Position::Along) != 0 &&
-      theShape->isInsideRing(*hole))
-  {
-    theBuilder.add(theGeom->clone());
-    return false;
-  }
-
-  if (Shape::all_only_inside(holeposition))
-  {
-    if (keep_inside)
-      clipper.addInterior(hole->clone());
-  }
-  else if (Shape::all_not_inside(holeposition))
-  {
-    bool insideHole = theShape->isInsideRing(*hole);
-
-    if (insideHole)
-    {
-      // If the box clip is inside a hole the result is empty
-      // Otherwise we can keep the original input
-      if (!keep_inside)
-        theBuilder.add(theGeom->clone());
-      return false;
-    }
-
-    // Otherwise the hole is outside the circle. A hole touching the shape was added in parts.
-    if (!keep_inside && !added)
-      clipper.addInterior(hole->clone());
-  }
-  return true;
-}
 
 // ----------------------------------------------------------------------
 /*!
@@ -472,8 +380,8 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
     if (theGeom == nullptr || theGeom->IsEmpty() != 0)
       return;
 
-    // Normalize to RFC 7946 winding order (exterior CCW, holes CW) so that
-    // connectLines can use a consistent traversal direction formula.
+    // Normalize to RFC 7946 winding order (exterior CCW, holes CW), which is also the
+    // orientation of a polygon returned unchanged
     std::unique_ptr<OGRGeometry> normalizedOwner(theGeom->clone());
     OGR::normalizeWindingOrder(normalizedOwner.get());
     theGeom = dynamic_cast<const OGRPolygon *>(normalizedOwner.get());
@@ -506,77 +414,7 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
       return;
     }
 
-    // Clip the exterior first to see what's going on
-
-    ShapeClipper clipper(theShape, keep_inside);
-
-    auto position = do_circle(theGeom->getExteriorRing(), clipper, theShape, keep_inside, true);
-
-    if (Shape::all_not_outside(position))
-    {
-      // CLIP: - if all vertices inside the circle or on the edges, return input as is
-      // CUT:  - if all vertices inside the circle or on the edges, return empty result
-      if (keep_inside)
-      {
-        auto *poly = theGeom->clone();
-        OGR::normalize(*poly);
-        theBuilder.add(poly);
-      }
-
-      return;
-    }
-
-    if (Shape::all_not_inside(position) &&
-        !polygons_exterior_not_inside(theGeom, theBuilder, theShape, clipper, keep_inside))
-      return;
-
-    // Clipping:
-    // If the exterior does not intersect the bounding box at all, it must
-    // be surrounding the bbox. The exterior is thus shrunk into the bbox.
-    // Any hole in it remains a hole, except when it intersects the bbox, in
-    // which case it becomes part of the exterior.
-
-    // Cutting: If the exterior does not intersect the bounding box at
-    // all, it must be surrounding the bbox. The exterior is thus kept
-    // as it is. The bbox becomes a hole. Any hole intersecting the hole
-    // is unioned with it.
-
-    // Force exterior to be clockwise
-    // if (!ext_clockwise) rect.reverseLines();
-    // Must do this to make sure all end points are on the edges
-    // rect.reconnect();
-
-    // Clipping:
-    // Handle the holes now:
-    // - Clipped ones become part of the exterior
-    // - Intact ones become holes in new polygons formed by exterior rect
-    //   if they are completely inside the clipping box, otherwise they
-    //   must be completely outside the clipping box
-    // However, if we find a hole surrounding the clipping box, there is
-    // no output at all.
-
-    // Cutting:
-    // Handle the holes now:
-    // - Clipped ones are merged with the bbox hole
-    // - Intact ones are retained as is
-    // - If there are no merges, bbox becomes a new hole
-
-    for (int i = 0, n = theGeom->getNumInteriorRings(); i < n; ++i)
-    {
-      const auto *hole = theGeom->getInteriorRing(i);
-
-      const auto parts = clipper.size();
-      auto holeposition = do_circle(hole, clipper, theShape, keep_inside, false);
-      const bool added = (clipper.size() != parts);
-
-      if (!polygons_hole(
-              theGeom, hole, holeposition, theBuilder, theShape, clipper, keep_inside, added))
-        return;
-    }
-
-    clipper.reconnect();                     // trivial reconnect of endpoints
-    clipper.reconnectWithShape(max_length);  // reconnect along circle boundaries
-    clipper.release(theBuilder);
+    throw Fmi::Exception(BCP, "Polygon clipping is not implemented for this shape");
   }
   catch (...)
   {

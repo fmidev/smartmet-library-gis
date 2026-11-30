@@ -26,18 +26,6 @@ class Shape
   virtual int clip(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const;
   virtual int cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const;
 
-  virtual bool connectPoints_cw(OGRLinearRing &ring,
-                                double x1,
-                                double y1,
-                                double x2,
-                                double y2,
-                                double theMaximumSegmentLength) const;
-  virtual bool connectPoints_ccw(OGRLinearRing &ring,
-                                 double x1,
-                                 double y1,
-                                 double x2,
-                                 double y2,
-                                 double theMaximumSegmentLength) const;
 
   virtual int getPosition(double x, double y) const;
   // virtual int             getLineIntersectionPoints(double aX, double aY, double bX, double
@@ -51,18 +39,6 @@ class Shape
   virtual OGRLinearRing *makeRing(double theMaximumSegmentLength) const;
   virtual OGRLinearRing *makeHole(double theMaximumSegmentLength) const;
 
-  virtual LineIterator search_cw(OGRLinearRing *ring,
-                                 std::list<OGRLineString *> &lines,
-                                 double x1,
-                                 double y1,
-                                 double &x2,
-                                 double &y2) const;
-  virtual LineIterator search_ccw(OGRLinearRing *ring,
-                                  std::list<OGRLineString *> &lines,
-                                  double x1,
-                                  double y1,
-                                  double &x2,
-                                  double &y2) const;
 
   virtual void print(std::ostream &stream);
 

@@ -115,8 +115,8 @@ is projected once instead of point by point; `CoordinateMatrixCache` can cache t
 * *Clip* keeps what is inside a shape, *cut* what is outside. `lineclip`/`linecut` may turn
   polygons into polylines (for stroking), `polyclip`/`polycut` keep polygons.
 * Clipping and cutting are done by gis's own code, not by GEOS: `RectPolygonClipper` for
-  polygons and rectangles, `ClipBuilder` for lines and rectangles, `ShapeClipper` for circles
-  and spheres. `GeometryBuilder` collects their output fragments into the result.
+  polygons and rectangles, `CirclePolygonClipper` for polygons and circles or spheres,
+  `ClipBuilder` for lines and rectangles, `ShapeClipper` for lines and other shapes. `GeometryBuilder` collects their output fragments into the result.
 * `OGR::normalizeWindingOrder()` sets the RFC 7946 orientation (exterior
   counter-clockwise, holes clockwise), for GeoJSON and other formats that require it.
 
