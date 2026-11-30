@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.11.30
-Release: 1%{?dist}.fmi
+Release: 2%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,15 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-2.fmi
+- Clipping and cutting with shapes (rectangle, circle, sphere) no longer compares all vertices
+  of each resulting ring with each other: a polygon of 100 000 vertices took a second
+- Clipping and cutting with shapes reconnect the lines and assign the holes without comparing
+  everything with everything, a rectangle also finds the next line along its edges directly
+- Fixed reading past the end of a line split at more than one point where the parts of a
+  polygon touch each other, which could crash
+- Fixed a double delete of the holes of a polygon cut into several parts by a shape
+
 * Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-1.fmi
 - Rectangle clipping and cutting are much faster for polygons which cross the box hundreds of
   times or have a large number of holes: the lines are reconnected and the holes assigned
