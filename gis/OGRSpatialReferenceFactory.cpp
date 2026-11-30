@@ -1,5 +1,6 @@
 #include "OGRSpatialReferenceFactory.h"
 #include "CrsRegistry.h"
+#include "GdalError.h"
 #include "OGR.h"
 #include "ProjInfo.h"
 #include <fmt/format.h>
@@ -305,14 +306,17 @@ std::shared_ptr<OGRSpatialReference> parse_crs(const std::string& theDesc)
 
   std::shared_ptr<OGRSpatialReference> sr(new OGRSpatialReference, release_crs);
 
+  CPLErrorReset();
   auto err = sr->SetFromUserInput(desc.c_str());
   if (err != OGRERR_NONE)
   {
     if (theDesc == desc)
-      throw Fmi::Exception(BCP, "Failed to create spatial reference: " + theDesc);
+      throw Fmi::Exception(
+          BCP, "Failed to create spatial reference: " + theDesc + Fmi::gdalErrorSuffix());
 
     throw Fmi::Exception(BCP,
-                         "Failed to create spatial reference: " + theDesc + " (" + desc + ")");
+                         "Failed to create spatial reference: " + theDesc + " (" + desc + ")" +
+                             Fmi::gdalErrorSuffix());
   }
 
   // This is done here instead of SpatialReference constructors to make the modification

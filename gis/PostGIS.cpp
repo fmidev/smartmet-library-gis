@@ -2,6 +2,7 @@
 
 #include "PostGIS.h"
 #include "CoordinateTransformation.h"
+#include "GdalError.h"
 #include "GeometryProjector.h"
 #include "SpatialReference.h"
 #include <fmt/format.h>
@@ -98,15 +99,32 @@ void checkReadErrors(const std::string& theName)
 // feature is not: it means the transformation itself is unusable (a transient
 // PROJ failure, an unavailable datum shift), which must not be reported as an
 // empty table for the same reason as above.
+//
+// theError is what GDAL reported for the first dropped feature, see
+// noteDroppedGeometry(). It may be empty: a feature that is merely outside the
+// valid area of the target projection is dropped without any GDAL error.
 void checkDroppedGeometries(const std::string& theName,
                             std::size_t theGeometries,
-                            std::size_t theDropped)
+                            std::size_t theDropped,
+                            const std::string& theError)
 {
   if (theDropped == 0 || theGeometries > 0)
     return;
 
-  throw std::runtime_error(fmt::format(
-      "Failed to reproject any of the {} geometries read from '{}'", theDropped, theName));
+  throw std::runtime_error(
+      fmt::format("Failed to reproject any of the {} geometries read from '{}'{}",
+                  theDropped,
+                  theName,
+                  theError));
+}
+
+// Count a dropped feature and remember what GDAL said about the first one. The
+// message must be collected right away, since the next fetch resets the error
+// state (see checkReadErrors).
+void noteDroppedGeometry(std::size_t& theDropped, std::string& theError)
+{
+  if (theDropped++ == 0)
+    theError = Fmi::gdalErrorSuffix();
 }
 
 void forceClosePolygonRings(OGRGeometry* geom)
@@ -228,10 +246,11 @@ void set_attribute_filter(OGRLayer& layer,
 {
   if (theWhereClause && !theWhereClause->empty())
   {
+    CPLErrorReset();
     auto err = layer.SetAttributeFilter(theWhereClause->c_str());
     if (err != OGRERR_NONE)
       throw std::runtime_error("Failed to set filter '" + *theWhereClause + "' on '" + theName +
-                               "'");
+                               "'" + Fmi::gdalErrorSuffix());
   }
 }
 
@@ -265,7 +284,8 @@ void assign_layer_spatial_reference(OGRGeometryCollection& out, OGRLayer& layer)
 void add_geometry(OGRGeometryCollection& out,
                   OGRGeometry* clone,
                   std::size_t& geometries,
-                  std::size_t& dropped)
+                  std::size_t& dropped,
+                  std::string& error)
 {
   if (clone != nullptr)
   {
@@ -274,7 +294,7 @@ void add_geometry(OGRGeometryCollection& out,
     ++geometries;
   }
   else
-    ++dropped;
+    noteDroppedGeometry(dropped, error);
 }
 
 // Global projection bounds and the default densification
@@ -331,9 +351,11 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
   theConnection->ExecuteSQL("SET TIME ZONE UTC", nullptr, nullptr);
 
   // Fetch the layer, which is owned by the data source
+  CPLErrorReset();
   OGRLayer* layer = theConnection->GetLayerByName(theName.c_str());
   if (layer == nullptr)
-    throw std::runtime_error("Failed to read '" + theName + "' from the database");
+    throw std::runtime_error("Failed to read '" + theName + "' from the database" +
+                             Fmi::gdalErrorSuffix());
 
   // Establish the filter
 
@@ -346,6 +368,7 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
   std::shared_ptr<OGRFeature> feature;
   std::size_t geometries = 0;
   std::size_t dropped = 0;
+  std::string error;
 
   if (theSR == nullptr)
   {
@@ -360,7 +383,7 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
       // owned by feature
       OGRGeometry* geometry = feature->GetGeometryRef();
       if (geometry != nullptr)
-        add_geometry(*out, geometry->clone(), geometries, dropped);
+        add_geometry(*out, geometry->clone(), geometries, dropped, error);
     }
   }
   else
@@ -399,13 +422,16 @@ OGRGeometryPtr read(const Fmi::SpatialReference* theSR,
       // owned by feature
       OGRGeometry* geometry = feature->GetGeometryRef();
       if (geometry != nullptr)
-        add_geometry(
-            *out, transformation.transformGeometry(*geometry, projector), geometries, dropped);
+        add_geometry(*out,
+                     transformation.transformGeometry(*geometry, projector),
+                     geometries,
+                     dropped,
+                     error);
     }
   }
 
   checkReadErrors(theName);
-  checkDroppedGeometries(theName, geometries, dropped);
+  checkDroppedGeometries(theName, geometries, dropped, error);
 
   return ret;
 }
@@ -516,9 +542,11 @@ Features read(const Fmi::SpatialReference* theSR,
   Features ret;
 
   // Fetch the layer, which is owned by the data source
+  CPLErrorReset();
   OGRLayer* layer = theConnection->GetLayerByName(theName.c_str());
   if (layer == nullptr)
-    throw std::runtime_error("Failed to read '" + theName + "' from the database");
+    throw std::runtime_error("Failed to read '" + theName + "' from the database" +
+                             Fmi::gdalErrorSuffix());
 
   // Establish the filter
 
@@ -549,6 +577,7 @@ Features read(const Fmi::SpatialReference* theSR,
   std::shared_ptr<OGRFeature> feature;
   std::size_t geometries = 0;
   std::size_t dropped = 0;
+  std::string error;
 
   layer->ResetReading();
   while ((feature = next_feature(*layer)))
@@ -565,7 +594,7 @@ Features read(const Fmi::SpatialReference* theSR,
       if (ret_item->geom)
         ++geometries;
       else
-        ++dropped;
+        noteDroppedGeometry(dropped, error);
     }
     else
     {
@@ -578,7 +607,7 @@ Features read(const Fmi::SpatialReference* theSR,
   }
 
   checkReadErrors(theName);
-  checkDroppedGeometries(theName, geometries, dropped);
+  checkDroppedGeometries(theName, geometries, dropped, error);
 
   return ret;
 }

@@ -1,4 +1,5 @@
 #include "Host.h"
+#include "GdalError.h"
 #include <fmt/format.h>
 #include <macgyver/Exception.h>
 #include <macgyver/StringConversion.h>
@@ -70,6 +71,8 @@ GDALDataPtr Host::connect() const
 
     auto src = dataSource();
 
+    CPLErrorReset();
+
 #if GDAL_VERSION_MAJOR < 2
     auto ptr = GDALDataPtr(driver->Open(src.c_str()));
 #else
@@ -78,7 +81,7 @@ GDALDataPtr Host::connect() const
 #endif
 
     if (!ptr)
-      throw Fmi::Exception(BCP, "Failed to open connection to database")
+      throw Fmi::Exception(BCP, "Failed to open connection to database" + Fmi::gdalErrorSuffix())
           .addParameter("Host", itsHostname)
           .addParameter("Database", itsDatabase)
           .addParameter("User", itsUsername)

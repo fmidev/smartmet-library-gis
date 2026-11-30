@@ -142,6 +142,7 @@ FMI GIS library static library
 - Clipping and cutting with a circle or a sphere find the next line along the edge from sorted
   angles instead of studying all the remaining lines. A polygon crossing a sphere thousands of
   times is clipped a hundred times faster. The results do not change
+- GDAL error messages are now included in the exceptions thrown when a GDAL call fails, for example when no geometry can be reprojected
 
 * Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-2.fmi
 - Clipping and cutting with shapes (rectangle, circle, sphere) no longer compares all vertices

@@ -2,6 +2,7 @@
 
 #include "CoordinateTransformation.h"
 #include "GEOS.h"
+#include "GdalError.h"
 #include "SpatialReference.h"
 #include <boost/math/constants/constants.hpp>
 #include <boost/scoped_ptr.hpp>
@@ -33,9 +34,10 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
     else
     {
       // if no spatial reference, use EPSG:4326
+      CPLErrorReset();
       OGRErr err = SR.importFromEPSGA(4326);
       if (err != OGRERR_NONE)
-        throw Fmi::Exception::Trace(BCP, "EPSG:4326 is unknown!");
+        throw Fmi::Exception::Trace(BCP, "EPSG:4326 is unknown!" + Fmi::gdalErrorSuffix());
 
       tmp_geom->assignSpatialReference(&SR);
     }
@@ -45,8 +47,10 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
     Fmi::CoordinateTransformation CT(sourceCR, targetCR);
 
     // transform to EPSG:3395 geometry
+    CPLErrorReset();
     if (tmp_geom->transform(CT.get()) != OGRERR_NONE)
-      throw Fmi::Exception::Trace(BCP, "OGRGeometry::transform() function call failed");
+      throw Fmi::Exception::Trace(
+          BCP, "OGRGeometry::transform() function call failed" + Fmi::gdalErrorSuffix());
 
     Fmi::CoordinateTransformation CT2(targetCR, sourceCR);
 
@@ -54,12 +58,14 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
         lround(type == wkbLineString || type == wkbMultiLineString ? theRadiusInMeters
                                                                    : theRadiusInMeters * 2);
     // make the buffer
+    CPLErrorReset();
     boost::scoped_ptr<OGRPolygon> polygon(dynamic_cast<OGRPolygon*>(tmp_geom->Buffer(radius, 20)));
 
     if (polygon == nullptr)
     {
       if (type != wkbMultiLineString)
-        throw Fmi::Exception::Trace(BCP, "OGRGeometry::Buffer() function call failed!");
+        throw Fmi::Exception::Trace(
+            BCP, "OGRGeometry::Buffer() function call failed!" + Fmi::gdalErrorSuffix());
 
       // Iterare OGRLineStrings inside OGRMultiLineString  and expand one by one
       boost::scoped_ptr<OGRMultiLineString> multilinestring;
@@ -75,8 +81,10 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
         mpoly.addGeometry(linestring.get());
       }
       // Convert back to original geometry
+      CPLErrorReset();
       if (mpoly.transform(CT2.get()) != OGRERR_NONE)
-        throw Fmi::Exception::Trace(BCP, "OGRMultiPolygon::transform() function call failed");
+        throw Fmi::Exception::Trace(
+            BCP, "OGRMultiPolygon::transform() function call failed" + Fmi::gdalErrorSuffix());
 
       return mpoly.clone();
     }
@@ -87,8 +95,10 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
     OGRLinearRing* exring(polygon->getExteriorRing());
 
     // Convert back to original geometry
+    CPLErrorReset();
     if (exring->transform(CT2.get()) != OGRERR_NONE)
-      throw Fmi::Exception::Trace(BCP, "OGRLinearRing::transform() function call failed");
+      throw Fmi::Exception::Trace(
+          BCP, "OGRLinearRing::transform() function call failed" + Fmi::gdalErrorSuffix());
 
     OGRPolygon poly;
     poly.addRing(exring);
@@ -262,10 +272,12 @@ OGRGeometry* Fmi::OGR::importFromGeos(const geos::geom::Geometry& theGeom,
     auto* cwkb = reinterpret_cast<unsigned char*>(const_cast<char*>(wkb.c_str()));
 
     OGRGeometry* ogeom = nullptr;
+    CPLErrorReset();
     OGRErr err = OGRGeometryFactory::createFromWkb(cwkb, theSRS, &ogeom);
 
     if (err != OGRERR_NONE)
-      throw Fmi::Exception::Trace(BCP, "Failed to convert GEOS geometry to OGR geometry");
+      throw Fmi::Exception::Trace(
+          BCP, "Failed to convert GEOS geometry to OGR geometry" + Fmi::gdalErrorSuffix());
 
     // Return the result
 
@@ -294,6 +306,7 @@ OGRGeometry* Fmi::OGR::createFromWkt(const std::string& wktString,
   try
   {
     OGRGeometry* geom = nullptr;
+    CPLErrorReset();
     OGRErr err = OGRGeometryFactory::createFromWkt(wktString.c_str(), nullptr, &geom);
     if (err != OGRERR_NONE)
     {
@@ -305,7 +318,7 @@ OGRGeometry* Fmi::OGR::createFromWkt(const std::string& wktString,
       if (err == OGRERR_CORRUPT_DATA)
         errStr += " OGRErr: OGRERR_CORRUPT_DATA";
 
-      throw Fmi::Exception::Trace(BCP, errStr);
+      throw Fmi::Exception::Trace(BCP, errStr + Fmi::gdalErrorSuffix());
     }
 
     if (theEPSGNumber > 0)

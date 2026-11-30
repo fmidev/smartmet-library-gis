@@ -1,4 +1,5 @@
 #include "OGRCoordinateTransformationFactory.h"
+#include "GdalError.h"
 #include "OGRSpatialReferenceFactory.h"
 #include <fmt/format.h>
 #include <macgyver/Exception.h>
@@ -153,6 +154,7 @@ Ptr Create(const std::string& theSource, const std::string& theTarget)
     // this thread for the duration of this call and no other thread can be
     // touching them. They are checked back in when the shared_ptrs go out of
     // scope at the end of this function.
+    CPLErrorReset();
     OGRCoordinateTransformation* ptr = OGRCreateCoordinateTransformation(src.get(), tgt.get());
 
     if (ptr != nullptr)
@@ -160,7 +162,7 @@ Ptr Create(const std::string& theSource, const std::string& theTarget)
 
     throw Fmi::Exception::Trace(BCP,
                                 "Failed to create coordinate transformation from '" + theSource +
-                                    "' to '" + theTarget + "'");
+                                    "' to '" + theTarget + "'" + Fmi::gdalErrorSuffix());
   }
   catch (...)
   {

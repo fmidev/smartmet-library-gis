@@ -2,6 +2,7 @@
 
 #include "GeometryProjector.h"
 #include "Box.h"
+#include "GdalError.h"
 #include "GeometryBuilder.h"
 #include "RectClipper.h"
 #include <algorithm>
@@ -856,11 +857,18 @@ GeometryProjector::Impl::Impl(OGRSpatialReference* sourceSRS, OGRSpatialReferenc
       m_targetMetresPerUnit = units;
   }
 
+  CPLErrorReset();
   m_transform.reset(OGRCreateCoordinateTransformation(m_sourceSRS.get(), m_targetSRS.get()));
-  m_inverseTransform.reset(OGRCreateCoordinateTransformation(m_targetSRS.get(), m_sourceSRS.get()));
+  if (!m_transform)
+    throw std::runtime_error("GeometryProjector: failed to create coordinate transformation" +
+                             Fmi::gdalErrorSuffix());
 
-  if (!m_transform || !m_inverseTransform)
-    throw std::runtime_error("GeometryProjector: failed to create coordinate transformation");
+  CPLErrorReset();
+  m_inverseTransform.reset(OGRCreateCoordinateTransformation(m_targetSRS.get(), m_sourceSRS.get()));
+  if (!m_inverseTransform)
+    throw std::runtime_error(
+        "GeometryProjector: failed to create inverse coordinate transformation" +
+        Fmi::gdalErrorSuffix());
 }
 
 // ------------------------------ public API ------------------------------
