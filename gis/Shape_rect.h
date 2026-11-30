@@ -7,6 +7,9 @@ namespace Fmi
 {
 class ShapeClipper;
 
+// Polygons are clipped and cut into polygons with a rectangle by RectPolygonClipper, hence
+// the methods of Shape for connecting the parts of rings along the shape are not implemented.
+
 class Shape_rect : public Shape
 {
  public:
@@ -26,19 +29,6 @@ class Shape_rect : public Shape
   int clip(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const override;
   int cut(const OGRLineString *theGeom, ShapeClipper &theClipper, bool exterior) const override;
 
-  bool connectPoints_cw(OGRLinearRing &ring,
-                        double x1,
-                        double y1,
-                        double x2,
-                        double y2,
-                        double theMaximumSegmentLength) const override;
-  bool connectPoints_ccw(OGRLinearRing &ring,
-                         double x1,
-                         double y1,
-                         double x2,
-                         double y2,
-                         double theMaximumSegmentLength) const override;
-
   int getPosition(double x, double y) const override;
 
   bool isInsideRing(const OGRLinearRing &theRing) const override;
@@ -48,38 +38,13 @@ class Shape_rect : public Shape
   OGRLinearRing *makeRing(double theMaximumSegmentLength) const override;
   OGRLinearRing *makeHole(double theMaximumSegmentLength) const override;
 
-  LineIterator search_cw(OGRLinearRing *ring,
-                         std::list<OGRLineString *> &lines,
-                         double x1,
-                         double y1,
-                         double &x2,
-                         double &y2) const override;
-  LineIterator search_ccw(OGRLinearRing *ring,
-                          std::list<OGRLineString *> &lines,
-                          double x1,
-                          double y1,
-                          double &x2,
-                          double &y2) const override;
-
-  void reorientLines(std::list<OGRLineString *> &lines) const override;
-
   void print(std::ostream &stream) override;
 
  protected:
-  static int getLineIntersectionPoints(double aX,
-                                       double aY,
-                                       double bX,
-                                       double bY,
-                                       double &pX1,
-                                       double &pY1,
-                                       double &pX2,
-                                       double &pY2);
-
   void clip_to_edges(double &x1, double &y1, double x2, double y2) const;
 
   static bool onEdge(int pos);
   static bool onSameEdge(int pos1, int pos2);
-  static int nextEdge(int pos);
   static bool different(double x1, double y1, double x2, double y2);
 
  private:

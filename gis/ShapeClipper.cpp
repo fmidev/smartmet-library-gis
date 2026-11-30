@@ -3,7 +3,6 @@
 #include "GeometryBuilder.h"
 #include "OGR.h"
 #include "Shape_circle.h"
-#include "Shape_rect.h"
 #include "Shape_sphere.h"
 #include <boost/functional/hash.hpp>
 #include <boost/math/constants/constants.hpp>
@@ -381,51 +380,6 @@ class ListedLines
  private:
   const Fmi::Shape &itsShape;
   OGRLineStringList &itsLines;
-};
-
-// ----------------------------------------------------------------------
-/*!
- * \brief The lines not yet connected into rings for a rectangle
- *
- * The start points of the lines are kept sorted along the edges of the rectangle, hence the
- * next line is found without going through all the remaining lines. The result is the same
- * as from the searches of Shape_rect.
- */
-// ----------------------------------------------------------------------
-
-class RectangleLines
-{
- public:
-  using Handle = std::size_t;
-
-  RectangleLines(const Fmi::Shape_rect &rect, const OGRLineStringList &lines)
-      : itsLines(lines, rect.xmin(), rect.ymin(), rect.xmax(), rect.ymax())
-  {
-  }
-
-  OGRLineString *pop_front()
-  {
-    const auto first = itsLines.front();
-    return (first == ClipperTools::npos ? nullptr : itsLines.release(first));
-  }
-
-  Handle search(OGRLinearRing &ring, bool cw, double x1, double y1, double &x2, double &y2)
-  {
-    x2 = x1;
-    y2 = y1;
-    return (cw ? itsLines.search_cw(ring, x1, y1, x2, y2)
-               : itsLines.search_ccw(ring, x1, y1, x2, y2));
-  }
-
-  bool found(Handle handle) const { return handle != ClipperTools::npos; }
-  const OGRLineString &line(Handle handle) const { return itsLines.line(handle); }
-  OGRLineString *release(Handle handle) { return itsLines.release(handle); }
-
-  // All the lines in the original order, null if already used
-  const ClipperTools::Lines &lines() const { return itsLines.lines(); }
-
- private:
-  ClipperTools::RemainingLines itsLines;
 };
 
 // ----------------------------------------------------------------------
@@ -1205,23 +1159,9 @@ void Fmi::ShapeClipper::connectLines(std::list<OGRLinearRing *> &theRings,
   //   CLIP hole    (CW):  cw=true  → CW traversal  → short path
   bool cw = (keep_inside != exterior);
 
-  // A rectangle can find the next line along its edges without studying all the lines
+  // A circle or a sphere finds the next line along its edge from the sorted angles
   const auto &shape = *itsShape;
-  if (typeid(shape) == typeid(Shape_rect))
-  {
-    RectangleLines lines(static_cast<const Shape_rect &>(shape), theLines);
-    try
-    {
-      connect_lines(shape, theRings, lines, cw, theMaximumSegmentLength);
-    }
-    catch (...)
-    {
-      // The used lines have been deleted
-      remove_used_lines(theLines, lines.lines());
-      throw;
-    }
-  }
-  else if (typeid(shape) == typeid(Shape_circle))
+  if (typeid(shape) == typeid(Shape_circle))
     connect_round_shape(static_cast<const Shape_circle &>(shape),
                         theRings,
                         theLines,
@@ -1294,12 +1234,6 @@ void Fmi::ShapeClipper::reconnectWithShape(double theMaximumSegmentLength)
           itsInteriorLines.begin(), itsInteriorLines.end(), std::back_inserter(itsExteriorLines));
       itsInteriorLines.clear();
     }
-
-    // In cut mode with no exterior lines (exterior surrounds the box), interior lines whose
-    // both endpoints land on the same box edge need to be reoriented so that CCW traversal
-    // goes around the full box boundary instead of taking the short path along the edge.
-    if (!itsKeepInsideFlag && itsExteriorLines.empty())
-      itsShape->reorientLines(itsInteriorLines);
 
     connectLines(
         itsExteriorRings, itsExteriorLines, theMaximumSegmentLength, itsKeepInsideFlag, true);

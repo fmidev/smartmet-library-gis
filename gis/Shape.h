@@ -63,8 +63,6 @@ class Shape
                                   double &x2,
                                   double &y2) const;
 
-  virtual void reorientLines(std::list<OGRLineString *> &lines) const {}
-
   virtual void print(std::ostream &stream);
 
   static bool all_not_inside(int position);

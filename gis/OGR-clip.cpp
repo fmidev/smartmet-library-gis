@@ -57,53 +57,9 @@
           linestring at the first intersection and begin a new one at the second intersection
         - otherwise keep growing the current linestring with the segment
 
-  When a polygon is clipped or cut, the possible outcomes for individual rings are as follows:
-
-  Clipping
-  * exterior is not clipped
-    - if all vertices inside box or on the edges, return input as is
-    - if all vertices outside box or on the edges
-       - if box inside exterior, box becomes part of new exterior ; ADD_BOX
-       - if box outside exterior, return empty result
-  * exterior is clipped, and becomes part of new exterior ; ADD_EXTERIOR
-  * hole is not clipped
-    - if all vertices inside box or on the edges, hole is part of new interior ; ADD_INTERIOR
-    - if all vertices outside box
-       - if box inside hole, return empty result
-       - if box outside hole, omit box
-  * hole is clipped
-    - becomes part of new exterior ; ADD_EXTERIOR
-
-  Cutting
-  * exterior is not cut
-    - if all vertices inside box or on the edges, return empty result
-    - if all vertices outside box or on the edges
-       - if box inside exterior, box becomes part of new holes ; ADD_EXTERIOR + ADD_BOX
-       - if box outside exterior, return input as is
-  * exterior is cut, and becomes part of new exterior ; ADD_EXTERIOR
-  * hole is not cut
-    - if all vertices inside box or on the edges, hole is omitted
-    - if all vertices outside box or on the edges
-       - if box inside hole, return input as is
-       - if box outside hole, omit hole
-  * hole is cut
-    - becomes part of new interior ; ADD_INTERIOR
-
-  The algorithm structure is identical, the only thing that changes is which part
-  goes where in the final result.
-
-  a) A ring may be exterior or a hole
-  b) A linestring may be part of exterior or a hole
-  c) There may be multiple exteriors built from a/b, to which the build holes have to be assigned to
-
-  So:
-  1. Gather exterior and interior rings
-  2. Gather exterior and interior linestrings
-  3. Flag if the box should be exterior or hole if nothing intersects it
-  4. Build exterior rings
-  5. Build interior rings
-  6. Assign rings to exterior rings to get polygons
-  7. Build multipolygon if necessary
+  The above is used for clipping lines, and for clipping polygons into lines. Polygons are
+  clipped and cut into polygons by RectPolygonClipper, which connects the parts of the rings
+  inside or outside the rectangle along its boundary.
 
  */
 
@@ -312,7 +268,6 @@ struct RectLineState
   int start_index = 0;
   double start_x = 0;
   double start_y = 0;
-  bool discard_spikes = false;  // when building polygons
 };
 
 // Skip points outside the rectangle on the same side as the current point
@@ -337,17 +292,6 @@ void skip_outside(RectLineState& st, const Box& theBox)
       ++st.i;
 }
 
-// Add a line to the exterior or interior lines of the clipper
-void add_rect_line(RectClipper& theRect, OGRLineString* line, bool exterior)
-{
-  if (exterior)
-    theRect.addExterior(line);
-  else
-    theRect.addInterior(line);
-}
-
-// The line from the start of the current linestring to the point x0,y0 where the rectangle
-// was entered
 OGRLineString* line_to_entry(const RectLineState& st)
 {
   auto* line = new OGRLineString();
@@ -364,28 +308,21 @@ void clip_rect_exit(RectLineState& st, RectClipper& theRect, const Box& theBox)
   // Clip the outside point to edges
   clip_to_edges(st.x, st.y, st.g.getX(st.i - 1), st.g.getY(st.i - 1), theBox);
 
-  // Note that if there is a spike that enters and exits the box at the same coordinate, we
-  // must discard the spike when building polygons since it would become a degenerate ring.
-  // Lines keep the spike, since it has a length.
+  // A spike which enters and exits the box at the same coordinate is kept, since it has a
+  // length. Polygons are built by RectPolygonClipper.
 
-  const bool spike = (st.discard_spikes && st.add_start && st.x0 == st.x && st.y0 == st.y &&
-                      st.i - st.start_index < 2);
-
-  if (!spike)
-  {
-    auto* line = new OGRLineString();
-    if (st.add_start)
-      line->addPoint(st.x0, st.y0);
-    if (st.start_index <= st.i - 1)
-      line->addSubLineString(&st.g, st.start_index, st.i - 1);
-    line->addPoint(st.x, st.y);
-    theRect.addExterior(line);
-  }
+  auto* line = new OGRLineString();
+  if (st.add_start)
+    line->addPoint(st.x0, st.y0);
+  if (st.start_index <= st.i - 1)
+    line->addSubLineString(&st.g, st.start_index, st.i - 1);
+  line->addPoint(st.x, st.y);
+  theRect.addExterior(line);
   st.add_start = false;
 }
 
 // Clip the line starting from a point outside the rectangle, false if the line ended outside
-bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   // Skip points as fast as possible until something has to be checked
   // in more detail.
@@ -447,7 +384,7 @@ bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBo
       auto* line = new OGRLineString;
       line->addPoint(st.x0, st.y0);
       line->addPoint(st.x, st.y);
-      add_rect_line(theRect, line, exterior);
+      theRect.addExterior(line);
     }
 
     // Continue main loop outside the rect
@@ -462,14 +399,14 @@ bool clip_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBo
       auto* line = new OGRLineString;
       line->addPoint(st.x0, st.y0);
       line->addPoint(st.x, st.y);
-      add_rect_line(theRect, line, exterior);
+      theRect.addExterior(line);
     }
   }
   return true;
 }
 
 // Clip the line starting from a point inside the rectangle, true if the whole line is inside
-bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   /*
    *  1. in-in
@@ -506,7 +443,7 @@ bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox
         line->addPoint(st.x0, st.y0);
       st.add_start = false;
       line->addSubLineString(&st.g, st.start_index, st.i);
-      add_rect_line(theRect, line, exterior);
+      theRect.addExterior(line);
 
       st.start_index = st.i;  // potentially going in again at this point
       break;                  // going to the edge loop
@@ -527,13 +464,13 @@ bool clip_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox
       st.add_start = false;
     }
     line->addSubLineString(&st.g, st.start_index, st.i - 1);
-    add_rect_line(theRect, line, exterior);
+    theRect.addExterior(line);
   }
   return false;
 }
 
 // Clip the line starting from a point on the edge of the rectangle, true if the processing is done
-bool clip_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool clip_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   /*
    *  4. edge-in
@@ -613,11 +550,7 @@ bool clip_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox, 
  */
 // ----------------------------------------------------------------------
 
-int clip_rect(const OGRLineString* theGeom,
-              RectClipper& theRect,
-              const Box& theBox,
-              bool exterior,
-              bool polygons)
+int clip_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theBox)
 {
   try
   {
@@ -637,7 +570,6 @@ int clip_rect(const OGRLineString* theGeom,
     // continues inside the rectangle.
 
     RectLineState st(*theGeom, n);
-    st.discard_spikes = polygons;
 
     // Start iterating
 
@@ -654,15 +586,15 @@ int clip_rect(const OGRLineString* theGeom,
 
       if (st.pos == Box::Outside)
       {
-        if (!clip_rect_outside(st, theRect, theBox, exterior))
+        if (!clip_rect_outside(st, theRect, theBox))
           return st.position;
       }
       else if (st.pos == Box::Inside)
       {
-        if (clip_rect_inside(st, theRect, theBox, exterior))
+        if (clip_rect_inside(st, theRect, theBox))
           return Box::Inside;
       }
-      else if (clip_rect_edge(st, theRect, theBox, exterior))
+      else if (clip_rect_edge(st, theRect, theBox))
         return st.position;
     }
     return st.position;
@@ -674,7 +606,7 @@ int clip_rect(const OGRLineString* theGeom,
 }
 
 // Cut the line starting from a point outside the rectangle, false if the line ended outside
-bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   // Skip points as fast as possible until something has to be checked
   // in more detail.
@@ -692,7 +624,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
       if (st.add_start)
         line->addPoint(st.start_x, st.start_y);
       line->addSubLineString(&st.g, st.start_index, st.n - 1);
-      add_rect_line(theRect, line, exterior);
+      theRect.addExterior(line);
     }
     return false;
   }
@@ -729,7 +661,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
   {
     auto* line = line_to_entry(st);
     st.add_start = false;
-    add_rect_line(theRect, line, exterior);
+    theRect.addExterior(line);
     // Main loop will enter the Inside/Edge section
   }
   else if (st.pos == Box::Outside)  // out-out
@@ -747,7 +679,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
     {
       // Intersection occurred. Must generate a linestring from start to intersection point
       // then.
-      add_rect_line(theRect, line_to_entry(st), exterior);
+      theRect.addExterior(line_to_entry(st));
 
       st.position |= Box::Inside;  // mark we visited inside
 
@@ -765,7 +697,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
     auto* line = line_to_entry(st);
     if (st.x != st.g.getX(st.i) || st.y != st.g.getY(st.i))
       st.position |= Box::Inside;
-    add_rect_line(theRect, line, exterior);
+    theRect.addExterior(line);
 
     st.add_start = false;
   }
@@ -773,7 +705,7 @@ bool cut_rect_outside(RectLineState& st, RectClipper& theRect, const Box& theBox
 }
 
 // Cut the line starting from a point inside the rectangle, true if the whole line is inside
-bool cut_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool cut_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   /*
    *  1. in-in
@@ -815,7 +747,7 @@ bool cut_rect_inside(RectLineState& st, RectClipper& theRect, const Box& theBox,
 }
 
 // Cut the line starting from a point on the edge of the rectangle, true if the processing is done
-bool cut_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox, bool exterior)
+bool cut_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox)
 {
   /*
    *  4. edge-in
@@ -870,7 +802,7 @@ bool cut_rect_edge(RectLineState& st, RectClipper& theRect, const Box& theBox, b
  */
 // ----------------------------------------------------------------------
 
-int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theBox, bool exterior)
+int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theBox)
 {
   try
   {
@@ -904,15 +836,15 @@ int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theB
 
       if (st.pos == Box::Outside)
       {
-        if (!cut_rect_outside(st, theRect, theBox, exterior))
+        if (!cut_rect_outside(st, theRect, theBox))
           return st.position;
       }
       else if (st.pos == Box::Inside)
       {
-        if (cut_rect_inside(st, theRect, theBox, exterior))
+        if (cut_rect_inside(st, theRect, theBox))
           return st.position;
       }
-      else if (cut_rect_edge(st, theRect, theBox, exterior))
+      else if (cut_rect_edge(st, theRect, theBox))
         return st.position;
     }
 
@@ -922,7 +854,7 @@ int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theB
 
       line->addPoint(st.start_x, st.start_y);
       line->addSubLineString(&st.g, st.start_index, n - 1);
-      add_rect_line(theRect, line, exterior);
+      theRect.addExterior(line);
     }
 
     return st.position;
@@ -939,19 +871,17 @@ int cut_rect(const OGRLineString* theGeom, RectClipper& theRect, const Box& theB
  */
 // ----------------------------------------------------------------------
 
-int do_rect(const OGRLineString* theGeom,
-            RectClipper& theRect,
-            const Box& theBox,
-            bool keep_inside,
-            bool exterior,
-            bool polygons)
+int do_rect(const OGRLineString *theGeom,
+            RectClipper &theRect,
+            const Box &theBox,
+            bool keep_inside)
 {
   try
   {
     if (keep_inside)
-      return clip_rect(theGeom, theRect, theBox, exterior, polygons);
+      return clip_rect(theGeom, theRect, theBox);
 
-    return cut_rect(theGeom, theRect, theBox, exterior);
+    return cut_rect(theGeom, theRect, theBox);
   }
   catch (...)
   {
@@ -1056,14 +986,11 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
 
     // Clip the exterior first to see what's going on
 
-    RectClipper rect(theBox, keep_inside);
-
-    bool all_exterior = true;
+    RectClipper rect(keep_inside);
 
     // If everything was in, just clone the original
 
-    auto position =
-        do_rect(theGeom->getExteriorRing(), rect, theBox, keep_inside, all_exterior, false);
+    auto position = do_rect(theGeom->getExteriorRing(), rect, theBox, keep_inside);
 
     if (all_only_inside(position))
     {
@@ -1094,7 +1021,7 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
     for (int i = 0, n = theGeom->getNumInteriorRings(); i < n; ++i)
     {
       const auto *hole = theGeom->getInteriorRing(i);
-      auto holeposition = do_rect(hole, rect, theBox, keep_inside, all_exterior, false);
+      auto holeposition = do_rect(hole, rect, theBox, keep_inside);
 
       if (!linestrings_hole(theGeom, hole, holeposition, theBuilder, theBox, rect, keep_inside))
         return;
@@ -1114,11 +1041,7 @@ void do_polygon_to_linestrings(const OGRPolygon *theGeom,
 /*!
  * \brief Clip polygon, close clipped ones
  *
- * Note: If we enforce exterior to be CW and holes to be CCW
- *
- *   - clipped exterior is forced to be CW
- *   - clipped holes are forced to be CW
- *   - untouched holes are forced to be CCW, unless discarded for being outside
+ * The exteriors of the result are counter-clockwise and the holes clockwise
  */
 // ----------------------------------------------------------------------
 
@@ -1132,9 +1055,6 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
   {
     if (theGeom == nullptr || theGeom->IsEmpty() != 0)
       return;
-
-    // RectClipper connected the parts of the rings wrong when a hole passed through a corner
-    // of the box or went through the box without a vertex inside it
 
     RectPolygonClipper::clip(*theGeom,
                              theBuilder,
@@ -1195,8 +1115,8 @@ void do_linestring(const OGRLineString *theGeom,
 
     // If everything was in, just clone the original when clipping
 
-    RectClipper rect(theBox, keep_inside);
-    auto position = do_rect(theGeom, rect, theBox, keep_inside, true, false);
+    RectClipper rect(keep_inside);
+    auto position = do_rect(theGeom, rect, theBox, keep_inside);
 
     if (all_only_inside(position))
     {

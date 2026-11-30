@@ -1,10 +1,11 @@
 /*
- * \brief Utility container for the partial basic elements formed by clipping
+ * \brief Utility container for the lines formed by clipping lines or polygons into lines
+ *
+ * Polygons are clipped into polygons by RectPolygonClipper.
  */
 
 #pragma once
 
-#include "Box.h"
 #include <list>
 
 class OGRLineString;
@@ -19,9 +20,7 @@ class RectClipper
 {
  public:
   RectClipper() = delete;
-  RectClipper(const Box &theBox, bool keep_inside) : itsBox(theBox), itsKeepInsideFlag(keep_inside)
-  {
-  }
+  explicit RectClipper(bool keep_inside) : itsKeepInsideFlag(keep_inside) {}
 
   ~RectClipper();
 
@@ -30,15 +29,9 @@ class RectClipper
   RectClipper(RectClipper &&other) = delete;
   RectClipper &operator=(RectClipper &&other) = delete;
 
-  void addBox();  // add box as exterior or interior depending on KeepInsideFlag
-
   void addExterior(OGRLinearRing *theRing);
   void addExterior(OGRLineString *theLine);
 
-  void addInterior(OGRLinearRing *theRing);
-  void addInterior(OGRLineString *theLine);
-
-  void reconnectWithBox(double theMaximumSegmentLength);
   void reconnectWithoutBox();
   void release(GeometryBuilder &theBuilder);
   void clear();
@@ -47,15 +40,10 @@ class RectClipper
   void reconnect();
 
  private:
-  Box itsBox;
   bool itsKeepInsideFlag = false;
-  bool itsAddBoxFlag = false;
 
   std::list<OGRLinearRing *> itsExteriorRings;
   std::list<OGRLineString *> itsExteriorLines;
-
-  std::list<OGRLinearRing *> itsInteriorRings;
-  std::list<OGRLineString *> itsInteriorLines;
 
   // Result from build()
   std::list<OGRPolygon *> itsPolygons;
