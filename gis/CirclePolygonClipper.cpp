@@ -416,17 +416,29 @@ void connect(const Circle& c, std::vector<Piece>& pieces, Rings& rings)
   }
   std::sort(items.begin(), items.end());
 
-  // The next start after the end of each piece, and the arc length to it
+  // The next start after each item in the direction of travel, found by going backwards
+  // twice around the circle instead of scanning forward from each end, which would be
+  // quadratic when many ends follow each other (possible only for invalid rings)
   const std::size_t m = items.size();
+  std::vector<std::size_t> next_start(m);
+  std::size_t following = 0;
+  for (std::size_t k = 2 * m; k-- > 0;)
+  {
+    const std::size_t i = k % m;
+    if (k < m)
+      next_start[i] = following;
+    if (items[i].start)
+      following = i;
+  }
+
+  // The next start after the end of each piece, and the arc length to it
   std::vector<std::size_t> next(pieces.size());
   std::vector<double> span(pieces.size());
   for (std::size_t k = 0; k < m; k++)
   {
     if (items[k].start)
       continue;
-    std::size_t j = (k + 1) % m;
-    while (!items[j].start)
-      j = (j + 1) % m;
+    const std::size_t j = next_start[k];
     next[items[k].piece] = items[j].piece;
     double d = items[j].s - items[k].s;
     if (d < 0 || (d == 0 && j <= k))

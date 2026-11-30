@@ -4000,9 +4000,12 @@ OGRPolygon teeth(int k)
   return poly;
 }
 
-// The parts of the teeth are connected one by one: each becomes the rectangle 50 wide and
-// 40...80 high inside the box
-void check_teeth(const std::string& name, const OGRGeometry& output, int k, double area)
+// The number of polygons and their total area
+void check_teeth(const std::string& name,
+                 const OGRGeometry& output,
+                 int k,
+                 double area,
+                 double tolerance = 1e-9)
 {
   const auto* coll = dynamic_cast<const OGRGeometryCollection*>(&output);
   const int n = (coll != nullptr ? coll->getNumGeometries() : 0);
@@ -4010,7 +4013,7 @@ void check_teeth(const std::string& name, const OGRGeometry& output, int k, doub
     TEST_FAILED(name + ": expected " + std::to_string(k) + " polygons, got " +
                 std::to_string(n));
   const double result = RandomSlivers::area(output);
-  if (std::abs(result - area) > 1e-9 * area)
+  if (std::abs(result - area) > tolerance * area)
     TEST_FAILED(name + ": expected area " + std::to_string(area) + ", got " +
                 std::to_string(result));
 }
@@ -4023,7 +4026,22 @@ void polyclip_rect_many_teeth()
   const auto input = LargeClips::teeth(k);
   Fmi::Box box(0, 0, 100, 100, 100, 100);
   std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, box));
+  // The parts of the teeth are connected one by one: each becomes the rectangle 50 wide and
+  // 40...80 high inside the box
   LargeClips::check_teeth("polyclip", *output, k, 3000.0 * k - 1000);
+  TEST_PASSED();
+}
+
+// The same teeth clipped with a circle: the parts are connected along the circle as before,
+// pinned with the result of the old search for the next start since the input is invalid.
+// 2 x 80000 part ends: about 2.7 s with the old search.
+void polyclip_circle_many_teeth()
+{
+  const int k = 80000;
+  const auto input = LargeClips::teeth(k);
+  Fmi::Shape_sptr circle = std::make_shared<Fmi::Shape_circle>(50, 50, 50);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, circle));
+  LargeClips::check_teeth("polyclip", *output, k - 1, 228163467.7, 1e-8);
   TEST_PASSED();
 }
 
@@ -4087,6 +4105,7 @@ class tests : public tframe::tests
     TEST(polyclip_edge_through_corner_scaled);
     TEST(polyclip_hole_through_edge_at_vertices);
     TEST(polyclip_rect_many_teeth);
+    TEST(polyclip_circle_many_teeth);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);
