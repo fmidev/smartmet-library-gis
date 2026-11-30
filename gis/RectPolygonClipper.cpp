@@ -1,4 +1,5 @@
 #include "RectPolygonClipper.h"
+#include "ClipperTools.h"
 #include "EdgeIntersection.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
@@ -10,6 +11,7 @@
 #include <ogr_geometry.h>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -774,7 +776,7 @@ void add_connected_ring(
   };
 
   Points stack;
-  Points splits;
+  std::unordered_set<ClipperTools::PointKey, ClipperTools::PointKeyHash> splits;
   std::map<std::pair<double, double>, std::size_t> seen;  // the points in the stack
 
   for (std::size_t i = 0; i + 1 < pts.size(); i++)
@@ -798,7 +800,7 @@ void add_connected_ring(
     for (std::size_t j = first + 1; j < stack.size(); j++)
       seen.erase(std::make_pair(stack[j].x, stack[j].y));
     stack.resize(first + 1);
-    splits.push_back(p);
+    splits.insert(ClipperTools::PointKey{p.x, p.y});
   }
 
   if (stack.empty())
@@ -810,10 +812,7 @@ void add_connected_ring(
   for (std::size_t i = 0; i < n; i++)
   {
     const auto& p = stack[i];
-    const bool split =
-        std::find_if(splits.begin(),
-                     splits.end(),
-                     [&p](const OGRRawPoint& q) { return same(p, q); }) != splits.end();
+    const bool split = (splits.count(ClipperTools::PointKey{p.x, p.y}) > 0);
     if (n > 3 && split && needless(stack[(i + n - 1) % n], p, stack[(i + 1) % n]))
       continue;
     rest.push_back(p);

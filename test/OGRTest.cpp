@@ -4042,6 +4042,22 @@ OGRPolygon straddling_holes(int k)
   return poly;
 }
 
+// A square around the box 0..100 with k triangular holes touching the bottom edge of the box
+// at their apex from the inside, 0.8*80/k wide and 1 high
+OGRPolygon touching_holes(int k)
+{
+  OGRPolygon poly;
+  poly.addRingDirectly(make_ring({{-10, -10}, {110, -10}, {110, 110}, {-10, 110}, {-10, -10}}));
+  const double d = 80.0 / k;
+  for (int i = 0; i < k; i++)
+  {
+    const double x = 10 + i * d;
+    const double w = 0.4 * d;
+    poly.addRingDirectly(make_ring({{x, 0}, {x - w, 1}, {x + w, 1}, {x, 0}}));
+  }
+  return poly;
+}
+
 // The box 0..100 as a polygon for the general overlay
 OGRPolygon box_polygon()
 {
@@ -4062,8 +4078,8 @@ void check_area(const std::string& name, const OGRGeometry& output, double area,
 {
   const double result = RandomSlivers::area(output);
   if (std::abs(result - area) > tolerance)
-    TEST_FAILED(name + ": expected area " + fmt::format("{:.10g}", area) + ", got " +
-                fmt::format("{:.10g}", result));
+    TEST_FAILED(name + ": expected area " + fmt::format("{:.17g}", area) + ", got " +
+                fmt::format("{:.17g}", result));
 }
 
 }  // namespace LargeClips
@@ -4108,6 +4124,27 @@ void polyclip_rect_many_holes_across_edge()
     TEST_FAILED("Expected a polygon without holes, got " +
                 std::string(output->getGeometryName()));
   LargeClips::check_area("polyclip", *output, 9960, 1e-9);
+  LargeClips::check_area("polyclip versus OGRGeometry::Intersection",
+                         *output,
+                         LargeClips::overlay_area(input, LargeClips::box_polygon(), true),
+                         1e-9);
+  TEST_PASSED();
+}
+
+// 100000 holes touching the edge of the box: the ring connected along the boundary passes
+// through each touching point twice and is split there: about 2.4 s with the old search for
+// the split points
+void polyclip_rect_many_holes_touching_edge()
+{
+  const int k = 100000;
+  const auto input = LargeClips::touching_holes(k);
+  Fmi::Box box(0, 0, 100, 100, 100, 100);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, box));
+  const auto* poly = dynamic_cast<const OGRPolygon*>(output.get());
+  if (poly == nullptr || poly->getNumInteriorRings() != k)
+    TEST_FAILED("Expected a polygon with " + std::to_string(k) + " holes, got " +
+                std::string(output->getGeometryName()));
+  LargeClips::check_area("polyclip", *output, 9968, 1e-6);
   LargeClips::check_area("polyclip versus OGRGeometry::Intersection",
                          *output,
                          LargeClips::overlay_area(input, LargeClips::box_polygon(), true),
@@ -4177,6 +4214,7 @@ class tests : public tframe::tests
     TEST(polyclip_rect_many_teeth);
     TEST(polyclip_circle_many_teeth);
     TEST(polyclip_rect_many_holes_across_edge);
+    TEST(polyclip_rect_many_holes_touching_edge);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);
