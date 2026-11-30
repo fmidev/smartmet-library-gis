@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.11.30
-Release: 2%{?dist}.fmi
+Release: 3%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,11 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-3.fmi
+- Clipping and cutting with a circle or a sphere find the next line along the edge from sorted
+  angles instead of studying all the remaining lines. A polygon crossing a sphere thousands of
+  times is clipped a hundred times faster. The results do not change
+
 * Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-2.fmi
 - Clipping and cutting with shapes (rectangle, circle, sphere) no longer compares all vertices
   of each resulting ring with each other: a polygon of 100 000 vertices took a second
