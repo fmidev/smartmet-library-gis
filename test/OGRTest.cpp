@@ -3979,6 +3979,14 @@ void polyclip_shape_sphere_segment_length()
 
 namespace LargeClips
 {
+OGRLinearRing* make_ring(std::initializer_list<std::pair<double, double>> pts)
+{
+  auto* ring = new OGRLinearRing;
+  for (const auto& p : pts)
+    ring->addPoint(p.first, p.second);
+  return ring;
+}
+
 // An invalid exterior of k overlapping teeth: all enter the box 0..100 through its bottom
 // edge at x=10..30 and leave it at x=60..80, hence the ends of the parts along the boundary
 // are not interleaved with their starts
@@ -4017,6 +4025,47 @@ void check_teeth(const std::string& name,
     TEST_FAILED(name + ": expected area " + std::to_string(area) + ", got " +
                 std::to_string(result));
 }
+// A square around the box 0..100 with k rectangular holes across the bottom edge of the box,
+// 0.5*80/k wide and 2 high
+OGRPolygon straddling_holes(int k)
+{
+  OGRPolygon poly;
+  poly.addRingDirectly(make_ring({{-10, -10}, {110, -10}, {110, 110}, {-10, 110}, {-10, -10}}));
+  const double d = 80.0 / k;
+  for (int i = 0; i < k; i++)
+  {
+    const double x = 10 + i * d;
+    const double w = 0.25 * d;
+    poly.addRingDirectly(
+        make_ring({{x - w, -1}, {x - w, 1}, {x + w, 1}, {x + w, -1}, {x - w, -1}}));
+  }
+  return poly;
+}
+
+// The box 0..100 as a polygon for the general overlay
+OGRPolygon box_polygon()
+{
+  OGRPolygon poly;
+  poly.addRingDirectly(make_ring({{0, 0}, {100, 0}, {100, 100}, {0, 100}, {0, 0}}));
+  return poly;
+}
+
+// The area of the general GEOS overlay, OGRGeometry::Intersection or Difference
+double overlay_area(const OGRGeometry& input, const OGRGeometry& shape, bool keep_inside)
+{
+  std::unique_ptr<OGRGeometry> result(keep_inside ? input.Intersection(&shape)
+                                                  : input.Difference(&shape));
+  return RandomSlivers::area(*result);
+}
+
+void check_area(const std::string& name, const OGRGeometry& output, double area, double tolerance)
+{
+  const double result = RandomSlivers::area(output);
+  if (std::abs(result - area) > tolerance)
+    TEST_FAILED(name + ": expected area " + fmt::format("{:.10g}", area) + ", got " +
+                fmt::format("{:.10g}", result));
+}
+
 }  // namespace LargeClips
 
 // 2 x 40000 part ends: about 3 s with the old search for the next free start
@@ -4042,6 +4091,27 @@ void polyclip_circle_many_teeth()
   Fmi::Shape_sptr circle = std::make_shared<Fmi::Shape_circle>(50, 50, 50);
   std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, circle));
   LargeClips::check_teeth("polyclip", *output, k - 1, 228163467.7, 1e-8);
+  TEST_PASSED();
+}
+
+// 100000 holes across the edge of the box are connected into one ring along the boundary,
+// whose parts come from 100001 rings of the polygon: about 3 s with the old search for the
+// envelope of each ring
+void polyclip_rect_many_holes_across_edge()
+{
+  const int k = 100000;
+  const auto input = LargeClips::straddling_holes(k);
+  Fmi::Box box(0, 0, 100, 100, 100, 100);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, box));
+  const auto* poly = dynamic_cast<const OGRPolygon*>(output.get());
+  if (poly == nullptr || poly->getNumInteriorRings() != 0)
+    TEST_FAILED("Expected a polygon without holes, got " +
+                std::string(output->getGeometryName()));
+  LargeClips::check_area("polyclip", *output, 9960, 1e-9);
+  LargeClips::check_area("polyclip versus OGRGeometry::Intersection",
+                         *output,
+                         LargeClips::overlay_area(input, LargeClips::box_polygon(), true),
+                         1e-9);
   TEST_PASSED();
 }
 
@@ -4106,6 +4176,7 @@ class tests : public tframe::tests
     TEST(polyclip_hole_through_edge_at_vertices);
     TEST(polyclip_rect_many_teeth);
     TEST(polyclip_circle_many_teeth);
+    TEST(polyclip_rect_many_holes_across_edge);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);

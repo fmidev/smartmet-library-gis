@@ -9,6 +9,7 @@
 #include <memory>
 #include <ogr_geometry.h>
 #include <set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -691,20 +692,23 @@ bool has_repeated_points(const Points& pts, const std::vector<Span>& spans, cons
     if (!strictly_inside(r, pts[i]) && !outside(r, pts[i]))
       candidates.push_back(pts[i]);
 
+  // The envelopes of the rings in the order met, found by the ring number
   std::vector<std::pair<int, Rect>> envelopes;
+  std::unordered_map<int, std::size_t> envelope_index;
   for (const auto& span : spans)
   {
-    auto pos =
-        std::find_if(envelopes.begin(),
-                     envelopes.end(),
-                     [&span](const std::pair<int, Rect>& env) { return env.first == span.ring; });
-    if (pos == envelopes.end())
+    const auto pos = envelope_index.find(span.ring);
+    std::size_t index = 0;
+    if (pos != envelope_index.end())
+      index = pos->second;
+    else
     {
       const auto& p = pts[span.begin];
+      index = envelopes.size();
+      envelope_index.emplace(span.ring, index);
       envelopes.emplace_back(span.ring, Rect{p.x, p.y, p.x, p.y});
-      pos = envelopes.end() - 1;
     }
-    auto& env = pos->second;
+    auto& env = envelopes[index].second;
     for (auto i = span.begin; i < span.end; i++)
     {
       env.xmin = std::min(env.xmin, pts[i].x);
