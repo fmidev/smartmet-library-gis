@@ -3972,6 +3972,61 @@ void polyclip_shape_sphere_segment_length()
     TEST_FAILED(errors);
   TEST_PASSED();
 }
+// ----------------------------------------------------------------------
+// Large inputs for which the old searches of the polygon clippers were quadratic. The results
+// are compared with what the polygons must become, the times are not tested.
+// ----------------------------------------------------------------------
+
+namespace LargeClips
+{
+// An invalid exterior of k overlapping teeth: all enter the box 0..100 through its bottom
+// edge at x=10..30 and leave it at x=60..80, hence the ends of the parts along the boundary
+// are not interleaved with their starts
+OGRPolygon teeth(int k)
+{
+  OGRPolygon poly;
+  auto* ext = new OGRLinearRing;
+  const double d = 20.0 / k;
+  for (int i = 0; i < k; i++)
+  {
+    const double y = 40 + 40.0 * i / k;
+    ext->addPoint(10 + i * d, -10);
+    ext->addPoint(10 + i * d, y);
+    ext->addPoint(60 + i * d, y);
+    ext->addPoint(60 + i * d, -10 - 1.0 * i / k);
+  }
+  ext->addPoint(ext->getX(0), ext->getY(0));
+  poly.addRingDirectly(ext);
+  return poly;
+}
+
+// The parts of the teeth are connected one by one: each becomes the rectangle 50 wide and
+// 40...80 high inside the box
+void check_teeth(const std::string& name, const OGRGeometry& output, int k, double area)
+{
+  const auto* coll = dynamic_cast<const OGRGeometryCollection*>(&output);
+  const int n = (coll != nullptr ? coll->getNumGeometries() : 0);
+  if (n != k)
+    TEST_FAILED(name + ": expected " + std::to_string(k) + " polygons, got " +
+                std::to_string(n));
+  const double result = RandomSlivers::area(output);
+  if (std::abs(result - area) > 1e-9 * area)
+    TEST_FAILED(name + ": expected area " + std::to_string(area) + ", got " +
+                std::to_string(result));
+}
+}  // namespace LargeClips
+
+// 2 x 40000 part ends: about 3 s with the old search for the next free start
+void polyclip_rect_many_teeth()
+{
+  const int k = 40000;
+  const auto input = LargeClips::teeth(k);
+  Fmi::Box box(0, 0, 100, 100, 100, 100);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, box));
+  LargeClips::check_teeth("polyclip", *output, k, 3000.0 * k - 1000);
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -4031,6 +4086,7 @@ class tests : public tframe::tests
     TEST(polyclip_box_boundary);
     TEST(polyclip_edge_through_corner_scaled);
     TEST(polyclip_hole_through_edge_at_vertices);
+    TEST(polyclip_rect_many_teeth);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);

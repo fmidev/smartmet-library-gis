@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <ogr_geometry.h>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -1037,28 +1038,30 @@ void connect(std::vector<Piece>& pieces,
     }
   }
 
-  // The end of a part is connected to the next start of a part
+  // The end of a part is connected to the next start of a part which is still free. The free
+  // starts are kept in an ordered set, since scanning the events after each end would be
+  // quadratic when many ends follow each other (possible only for invalid rings).
 
   const std::size_t m = events.size();
   std::vector<std::size_t> next(n, n);
   std::vector<bool> wrapped(n, false);
-  std::vector<bool> taken(m, false);
 
+  std::set<std::size_t> free_starts;
   for (std::size_t i = 0; i < m; i++)
+    if (events[i].start)
+      free_starts.insert(free_starts.end(), i);
+
+  for (std::size_t i = 0; i < m && !free_starts.empty(); i++)
   {
     if (events[i].start)
       continue;
-    for (std::size_t k = 1; k < m; k++)
-    {
-      const std::size_t j = (i + k) % m;
-      if (events[j].start && !taken[j])
-      {
-        taken[j] = true;
-        next[events[i].piece] = events[j].piece;
-        wrapped[events[i].piece] = (j < i);
-        break;
-      }
-    }
+    auto pos = free_starts.upper_bound(i);
+    if (pos == free_starts.end())
+      pos = free_starts.begin();
+    const std::size_t j = *pos;
+    free_starts.erase(pos);
+    next[events[i].piece] = events[j].piece;
+    wrapped[events[i].piece] = (j < i);
   }
 
   std::vector<bool> used(n, false);
