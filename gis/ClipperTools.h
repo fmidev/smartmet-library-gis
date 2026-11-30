@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <list>
+#include <memory>
 #include <ogr_geometry.h>
 #include <vector>
 
@@ -63,6 +64,13 @@ inline void remove_used_lines(std::list<OGRLineString*>& lines, const Lines& all
 // The polygons take ownership of the holes. A hole inside no polygon is deleted.
 // The list of holes is cleared.
 void assign_holes(std::list<OGRPolygon*>& polygons, std::list<OGRLinearRing*>& holes);
+
+// Assign holes to the first polygon whose exterior contains them: the envelope of the exterior
+// contains that of the hole, and the first vertex of the hole which is not on the exterior is
+// inside it. The polygons take ownership of the holes, a hole inside no polygon is deleted.
+// The holes are cleared. All the holes go to a single polygon without testing.
+void assign_touching_holes(std::vector<std::unique_ptr<OGRPolygon>>& polygons,
+                           std::vector<std::unique_ptr<OGRLinearRing>>& holes);
 
 }  // namespace ClipperTools
 }  // namespace Fmi

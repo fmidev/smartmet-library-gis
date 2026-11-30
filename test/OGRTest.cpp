@@ -4058,6 +4058,65 @@ OGRPolygon touching_holes(int k)
   return poly;
 }
 
+// Add n-1 points between the last point of the ring and (x,y), then (x,y)
+void line_to(OGRLinearRing* ring, double x, double y, int n)
+{
+  const double x0 = ring->getX(ring->getNumPoints() - 1);
+  const double y0 = ring->getY(ring->getNumPoints() - 1);
+  for (int i = 1; i <= n; i++)
+    ring->addPoint(x0 + (x - x0) * i / n, y0 + (y - y0) * i / n);
+}
+
+// A comb of k teeth across the bottom edge of the box 0..100, connected below it. Each tooth
+// is 0.6*100/k wide and has three holes: a square inside it, a triangle touching its left
+// edge at a vertex of the edge and a triangle touching it between its vertices. The edges of
+// the teeth have a vertex at every unit of y.
+OGRPolygon comb(int k)
+{
+  OGRPolygon poly;
+  auto* ext = new OGRLinearRing;
+  const double w = 100.0 / k;
+  ext->addPoint(-5, -20);
+  ext->addPoint(105, -20);
+  for (int i = k - 1; i >= 0; i--)
+  {
+    const double left = i * w + 0.1 * w;
+    const double right = i * w + 0.7 * w;
+    ext->addPoint(right, -10);
+    line_to(ext, right, 60, 70);
+    ext->addPoint(left, 60);
+    line_to(ext, left, -10, 70);
+  }
+  ext->addPoint(-5, -10);
+  ext->addPoint(-5, -20);
+  poly.addRingDirectly(ext);
+  for (int i = 0; i < k; i++)
+  {
+    const double left = i * w + 0.1 * w;
+    const double u = 0.1 * w;
+    poly.addRingDirectly(make_ring(
+        {{left + u, 30}, {left + 2 * u, 30}, {left + 2 * u, 31}, {left + u, 31}, {left + u, 30}}));
+    poly.addRingDirectly(make_ring({{left, 10}, {left + u, 10.5}, {left + u, 9.5}, {left, 10}}));
+    poly.addRingDirectly(make_ring({{left, 20.5}, {left + u, 21}, {left + u, 20}, {left, 20.5}}));
+  }
+  return poly;
+}
+
+// The circle as a polygon of 3600 vertices for the general overlay
+OGRPolygon circle_polygon(double x, double y, double r)
+{
+  auto* ring = new OGRLinearRing;
+  for (int i = 0; i < 3600; i++)
+  {
+    const double a = 2 * M_PI * i / 3600;
+    ring->addPoint(x + r * std::cos(a), y + r * std::sin(a));
+  }
+  ring->addPoint(ring->getX(0), ring->getY(0));
+  OGRPolygon poly;
+  poly.addRingDirectly(ring);
+  return poly;
+}
+
 // The box 0..100 as a polygon for the general overlay
 OGRPolygon box_polygon()
 {
@@ -4152,6 +4211,57 @@ void polyclip_rect_many_holes_touching_edge()
   TEST_PASSED();
 }
 
+// A comb of 4000 teeth clipped into 4000 polygons with 3 holes each, two of which touch the
+// exterior: about 3 s with the old assignment of the holes, which tested every hole against
+// the exteriors in turn with OGRLinearRing::isPointOnRingBoundary and isPointInRing
+void polyclip_many_polygons_with_holes()
+{
+  const int k = 4000;
+  const auto input = LargeClips::comb(k);
+
+  Fmi::Box box(0, 0, 100, 100, 100, 100);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polyclip(input, box));
+  const auto* coll = dynamic_cast<const OGRGeometryCollection*>(output.get());
+  if (coll == nullptr || coll->getNumGeometries() != k)
+    TEST_FAILED("Expected " + std::to_string(k) + " polygons from the box");
+  for (const auto* part : *coll)
+  {
+    const auto* poly = dynamic_cast<const OGRPolygon*>(part);
+    if (poly == nullptr || poly->getNumInteriorRings() != 3)
+      TEST_FAILED("Expected 3 holes in each polygon, got " + Fmi::OGR::exportToWkt(*part));
+  }
+  // Each tooth: 0.6*w*60 minus the holes 0.1*w, 0.05*w and 0.05*w with w=100/k
+  LargeClips::check_area("polyclip box", *output, 3580, 1e-8);
+  LargeClips::check_area("polyclip box versus OGRGeometry::Intersection",
+                         *output,
+                         LargeClips::overlay_area(input, LargeClips::box_polygon(), true),
+                         1e-8);
+
+  // The circle cuts the teeth into more polygons, some of which have holes
+  Fmi::Shape_sptr circle = std::make_shared<Fmi::Shape_circle>(50, 50, 50);
+  output.reset(Fmi::OGR::polyclip(input, circle));
+  const auto reference = LargeClips::circle_polygon(50, 50, 50);
+  int holes = 0;
+  coll = dynamic_cast<const OGRGeometryCollection*>(output.get());
+  if (coll != nullptr)
+    for (const auto* part : *coll)
+      holes += dynamic_cast<const OGRPolygon*>(part)->getNumInteriorRings();
+  std::unique_ptr<OGRGeometry> intersection(input.Intersection(&reference));
+  int expected_holes = 0;
+  if (const auto* refcoll = dynamic_cast<const OGRGeometryCollection*>(intersection.get()))
+    for (const auto* part : *refcoll)
+      expected_holes += dynamic_cast<const OGRPolygon*>(part)->getNumInteriorRings();
+  if (holes != expected_holes)
+    TEST_FAILED("Expected " + std::to_string(expected_holes) + " holes in the circle, got " +
+                std::to_string(holes));
+  // The circle is approximated with 1 degree arcs in the result
+  LargeClips::check_area("polyclip circle versus OGRGeometry::Intersection",
+                         *output,
+                         RandomSlivers::area(*intersection),
+                         1e-4 * M_PI * 50 * 50);
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -4215,6 +4325,7 @@ class tests : public tframe::tests
     TEST(polyclip_circle_many_teeth);
     TEST(polyclip_rect_many_holes_across_edge);
     TEST(polyclip_rect_many_holes_touching_edge);
+    TEST(polyclip_many_polygons_with_holes);
     TEST(grid_north_wgs84);
     TEST(grid_north_epsg_4326);
     TEST(grid_north_epsga_4326);

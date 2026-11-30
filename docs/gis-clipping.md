@@ -62,6 +62,16 @@ The returned pointer is owned by the caller and must be deleted.
 5. If nothing goes through the boundary, the rectangle is either inside the polygon (the
    rectangle itself is the clipping result, or a new hole when cutting), inside a hole or
    outside the polygon.
+6. Each hole is given to the first new exterior which contains it (its envelope and the first
+   vertex of the hole not on the exterior), so a hole may touch its exterior. The candidate
+   exteriors are found from strips of x-coordinates and the vertices are tested with an index
+   of the edges of the exterior (`ClipperTools::assign_touching_holes`), with the same results
+   as `OGRLinearRing::isPointOnRingBoundary` and `isPointInRing`.
+
+None of the steps compares all parts, rings or vertices with each other: the work grows as
+n log n with the number of vertices and parts. The only exception is the reordering of the ends
+of projected parts which meet at exactly the same point of the boundary in `GeometryProjector`,
+which is quadratic in the number of ends at that one point.
 
 The results are valid polygons whose exteriors are counter-clockwise and holes clockwise,
 whatever the orientation of the input. Each ring starts from its lexicographically smallest

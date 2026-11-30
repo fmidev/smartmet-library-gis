@@ -1,4 +1,5 @@
 #include "CirclePolygonClipper.h"
+#include "ClipperTools.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
 #include "Shape.h"
@@ -478,25 +479,6 @@ Points circle_points(const Circle& c)
   return pts;
 }
 
-bool hole_inside(const OGRLinearRing& hole, const OGRLinearRing& exterior)
-{
-  OGREnvelope env1;
-  OGREnvelope env2;
-  hole.getEnvelope(&env1);
-  exterior.getEnvelope(&env2);
-  if (!env2.Contains(env1))
-    return false;
-
-  OGRPoint point;
-  for (int i = 0, n = hole.getNumPoints(); i < n; i++)
-  {
-    hole.getPoint(i, &point);
-    if (exterior.isPointOnRingBoundary(&point, 0) == 0)
-      return exterior.isPointInRing(&point, 0) != 0;
-  }
-  return false;
-}
-
 void build(GeometryBuilder& builder, Rings& rings)
 {
   std::vector<std::unique_ptr<OGRPolygon>> polygons;
@@ -509,20 +491,8 @@ void build(GeometryBuilder& builder, Rings& rings)
   if (polygons.empty())
     return;
 
-  for (auto& hole : rings.holes)
-  {
-    if (polygons.size() == 1)
-    {
-      polygons.front()->addRingDirectly(hole.release());
-      continue;
-    }
-    for (auto& poly : polygons)
-      if (hole_inside(*hole, *poly->getExteriorRing()))
-      {
-        poly->addRingDirectly(hole.release());
-        break;
-      }
-  }
+  // A hole may touch the exterior containing it
+  ClipperTools::assign_touching_holes(polygons, rings.holes);
 
   for (auto& poly : polygons)
     builder.add(poly.release());
