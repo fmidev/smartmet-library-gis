@@ -1386,6 +1386,36 @@ void lines(bool keep_inside)
 }
 }  // namespace RandomSlivers
 
+// A degenerate polygon whose exterior touches itself at several points of the same clipped
+// line. Splitting the line at the later touching points used to read past the end of the
+// line, which crashed or was reported by the address sanitizer. The input is not valid,
+// hence only surviving the cut is tested.
+void polycut_shape_multiple_touches()
+{
+  const std::string wkt =
+      "POLYGON ((12.5 5.0,12.5 5.0,12.5 7.5,12.5 7.5,12.5 7.5,10.0 7.5,10 10,10 10,7.5 10.0,"
+      "7.5 10.0,7.5 10.0,7.5 12.5,7.5 10.0,5.0 12.5,5.0 12.5,5.0 12.5,2.5 10.0,2.5 12.5,"
+      "2.5 10.0,2.5 10.0,0 10,0 10,0 10,-0.0 7.5,-0.0 7.5,-2.5 7.5,-2.5 7.5,-2.5 5.0,-2.5 5.0,"
+      "0 5,-2.5 2.5,-2.5 2.5,-2.5 2.5,0.0 2.5,0 0,0 0,0 0,2.5 -0.0,2.5 -0.0,2.5 -0.0,5.0 -2.5,"
+      "5.0 -2.5,5.0 -2.5,7.5 -2.5,7.5 -0.0,7.5 -2.5,7.5 -0.0,10 0,10 0,10 0,10.0 2.5,10.0 2.5,"
+      "12.5 2.5,12.5 2.5,12.5 5.0),(7.29288296196656 8.94717011971938,"
+      "7.29288296196656 8.98520437915821,7.33091722140539 8.98520437915821,"
+      "7.33091722140539 8.94717011971938,7.29288296196656 8.94717011971938))";
+
+  OGRGeometry* input = nullptr;
+  if (OGRGeometryFactory::createFromWkt(wkt.c_str(), nullptr, &input) != OGRERR_NONE)
+    TEST_FAILED("Failed to parse input " + wkt);
+
+  Fmi::Shape_sptr shape = std::make_shared<Fmi::Shape_rect>(2.5, 0, 7.5, 5);
+  std::unique_ptr<OGRGeometry> output(Fmi::OGR::polycut(*input, shape));
+  OGRGeometryFactory::destroyGeometry(input);
+
+  if (!output)
+    TEST_FAILED("No result from polycut");
+
+  TEST_PASSED();
+}
+
 void polyclip_randomized()
 {
   RandomSlivers::polygons(true);
@@ -2749,6 +2779,7 @@ class tests : public tframe::tests
     TEST(clip_corner_cases);
     TEST(linecut);
     TEST(polycut);
+    TEST(polycut_shape_multiple_touches);
     TEST(linecut_shape_rect);
     TEST(polycut_shape_rect);
     TEST(exportToSvg_wiki_examples);

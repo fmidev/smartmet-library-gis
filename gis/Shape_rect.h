@@ -13,6 +13,11 @@ class Shape_rect : public Shape
   Shape_rect(double theX1, double theY1, double theX2, double theY2);
   ~Shape_rect() override;
 
+  double xmin() const { return itsXMin; }
+  double ymin() const { return itsYMin; }
+  double xmax() const { return itsXMax; }
+  double ymax() const { return itsYMax; }
+
   Shape_rect(const Shape_rect &other) = delete;
   Shape_rect &operator=(const Shape_rect &other) = delete;
   Shape_rect(Shape_rect &&other) = delete;

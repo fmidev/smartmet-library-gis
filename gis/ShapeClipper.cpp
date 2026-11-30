@@ -1,15 +1,19 @@
 #include "ShapeClipper.h"
+#include "ClipperTools.h"
 #include "GeometryBuilder.h"
 #include "OGR.h"
+#include "Shape_rect.h"
 #include <boost/functional/hash.hpp>
 #include <boost/math/constants/constants.hpp>
 #include <macgyver/Exception.h>
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <ogr_geometry.h>
 #include <string>
+#include <typeinfo>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -30,10 +34,11 @@ double turn_angle(double angle1, double angle2)
 }
 
 using OGRLineStringList = std::list<OGRLineString *>;
-using OGRLineStringMatches = std::list<OGRLineStringList::iterator>;
 
-OGRLineStringList::iterator best_match(const OGRLineString &line1,
-                                       const OGRLineStringMatches &matches)
+// Choose the line to continue with from the lines starting from the end point of the line
+std::size_t best_match(const OGRLineString &line1,
+                       const std::vector<OGRLineString *> &lines,
+                       const std::vector<std::size_t> &matches)
 {
   try
   {
@@ -49,9 +54,9 @@ OGRLineStringList::iterator best_match(const OGRLineString &line1,
 
       // Choose rightmost turn to satisfy OGC rules
       double best_turn = -999;
-      for (const auto &p : matches)
+      for (auto p : matches)
       {
-        auto *line = *p;
+        const auto *line = lines[p];
         const auto dy = line->getY(1) - line->getY(0);
         const auto dx = line->getX(1) - line->getX(0);
         const auto angle2 = atan2(dy, dx) * radian;
@@ -72,6 +77,8 @@ OGRLineStringList::iterator best_match(const OGRLineString &line1,
     throw Fmi::Exception::Trace(BCP, "Operation failed!");
   }
 }
+
+using ClipperTools::remove_used_lines;
 
 // Code for detecting holes touching each other or the exterior shell
 
@@ -155,41 +162,85 @@ void removeDoubles(const std::list<OGRLineString*>& lines)
   }
 }
 
+// Find the first vertex which occurs again later in the ring, and its next occurrence.
+// The last vertex is ignored since it closes the ring.
+bool find_repeated_vertex(const OGRLinearRing &ring, int &first, int &second)
+{
+  const int n = ring.getNumPoints();
+
+  // A few vertices are compared fastest with each other
+  if (n <= 64)
+  {
+    for (int i = 0; i < n - 1; i++)
+    {
+      const double xi = ring.getX(i);
+      const double yi = ring.getY(i);
+      for (int j = i + 1; j < n - 1; j++)
+        if (ring.getX(j) == xi && ring.getY(j) == yi)
+        {
+          first = i;
+          second = j;
+          return true;
+        }
+    }
+    return false;
+  }
+
+  // Otherwise collect the first two occurrences of each vertex. Comparing all vertices
+  // with each other would take a second for a ring of 100 000 vertices.
+  using ClipperTools::PointKey;
+  using ClipperTools::PointKeyHash;
+  std::unordered_map<PointKey, std::pair<int, int>, PointKeyHash> occurrences;
+  occurrences.reserve(n);
+
+  bool found = false;
+  for (int i = 0; i < n - 1; i++)
+  {
+    const auto result =
+        occurrences.emplace(PointKey{ring.getX(i), ring.getY(i)}, std::make_pair(i, -1));
+    auto &occurrence = result.first->second;
+    if (!result.second && occurrence.second < 0)
+    {
+      occurrence.second = i;
+      if (!found || occurrence.first < first)
+      {
+        found = true;
+        first = occurrence.first;
+        second = occurrence.second;
+      }
+    }
+  }
+  return found;
+}
+
 // Split a ring that crosses itself at a single point (figure-8) into two simple rings.
 // Returns true if a split was performed and ring1/ring2 are set.
 bool split_figure8(OGRLinearRing *ring, OGRLinearRing *&ring1, OGRLinearRing *&ring2)
 {
+  int i = 0;
+  int j = 0;
+  if (!find_repeated_vertex(*ring, i, j))
+    return false;
+
   const int n = ring->getNumPoints();
-  // Indices 0..n-2 are the unique vertices (n-1 == 0 for a closed ring)
-  for (int i = 0; i < n - 1; i++)
-  {
-    const double xi = ring->getX(i);
-    const double yi = ring->getY(i);
-    for (int j = i + 1; j < n - 1; j++)
-    {
-      if (ring->getX(j) == xi && ring->getY(j) == yi)
-      {
-        // Vertex at index i and j is the same: split here.
-        // Ring 1 covers indices i..j (already closed since ring[i]=ring[j])
-        ring1 = new OGRLinearRing;
-        ring1->addSubLineString(ring, i, j);
-        ring1->closeRings();
 
-        // Ring 2 covers indices j..n-1, then 1..i
-        // (skip index 0 since ring[0]=ring[n-1] which was already added)
-        ring2 = new OGRLinearRing;
-        ring2->addSubLineString(ring, j, n - 1);
-        if (i > 0)
-          ring2->addSubLineString(ring, 1, i);
-        ring2->closeRings();
+  // Vertex at index i and j is the same: split here.
+  // Ring 1 covers indices i..j (already closed since ring[i]=ring[j])
+  ring1 = new OGRLinearRing;
+  ring1->addSubLineString(ring, i, j);
+  ring1->closeRings();
 
-        Fmi::OGR::normalize(*ring1);
-        Fmi::OGR::normalize(*ring2);
-        return true;
-      }
-    }
-  }
-  return false;
+  // Ring 2 covers indices j..n-1, then 1..i
+  // (skip index 0 since ring[0]=ring[n-1] which was already added)
+  ring2 = new OGRLinearRing;
+  ring2->addSubLineString(ring, j, n - 1);
+  if (i > 0)
+    ring2->addSubLineString(ring, 1, i);
+  ring2->closeRings();
+
+  Fmi::OGR::normalize(*ring1);
+  Fmi::OGR::normalize(*ring2);
+  return true;
 }
 
 void split_figure8_rings(std::list<OGRLinearRing *> &rings)
@@ -227,25 +278,30 @@ void split_touches(const VertexCounts &counts, OGRLineStringList &lines)
   for (auto *line : lines)
   {
     const auto n = line->getNumPoints();
+    int start = 0;  // where the remaining part of the line starts
     for (auto i = 1; i < n - 1; i++)
     {
       Vertex vertex(line->getX(i), line->getY(i));
       if (counts.find(vertex) != counts.end())
       {
-        // Extract from start of line to this point
+        // Extract from the previous split point to this point
         auto *new_line = new OGRLineString;
-        new_line->addSubLineString(line, 0, i);
+        new_line->addSubLineString(line, start, i);
         new_lines.push_back(new_line);
-
-        // Extract from this point to end of the line
-        new_line = new OGRLineString;
-        new_line->addSubLineString(line, i, -1);
-        delete line;
-        line = new_line;
+        start = i;
       }
     }
+
     // Output the remaining line (or all of it if no split occurred)
-    new_lines.push_back(line);
+    if (start == 0)
+      new_lines.push_back(line);
+    else
+    {
+      auto *new_line = new OGRLineString;
+      new_line->addSubLineString(line, start, -1);
+      delete line;
+      new_lines.push_back(new_line);
+    }
   }
 
   std::swap(lines, new_lines);
@@ -274,6 +330,101 @@ void connect_points(const Fmi::Shape &shape,
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief The lines not yet connected into rings, searched by the shape itself
+ *
+ * The shape goes through all the remaining lines to find the next one along its edge.
+ */
+// ----------------------------------------------------------------------
+
+class ListedLines
+{
+ public:
+  using Handle = OGRLineStringList::iterator;
+
+  ListedLines(const Fmi::Shape &shape, OGRLineStringList &lines) : itsShape(shape), itsLines(lines)
+  {
+  }
+
+  // Take ownership of the first remaining line, or return null
+  OGRLineString *pop_front()
+  {
+    if (itsLines.empty())
+      return nullptr;
+    auto *line = itsLines.front();
+    itsLines.pop_front();
+    return line;
+  }
+
+  // x2,y2 is the start point of the ring on input
+  Handle search(OGRLinearRing &ring, bool cw, double x1, double y1, double &x2, double &y2)
+  {
+    return (cw ? itsShape.search_cw(&ring, itsLines, x1, y1, x2, y2)
+               : itsShape.search_ccw(&ring, itsLines, x1, y1, x2, y2));
+  }
+
+  bool found(Handle handle) const { return handle != itsLines.end(); }
+  const OGRLineString &line(Handle handle) const { return **handle; }
+
+  // Take ownership of a line
+  OGRLineString *release(Handle handle)
+  {
+    auto *line = *handle;
+    itsLines.erase(handle);
+    return line;
+  }
+
+ private:
+  const Fmi::Shape &itsShape;
+  OGRLineStringList &itsLines;
+};
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief The lines not yet connected into rings for a rectangle
+ *
+ * The start points of the lines are kept sorted along the edges of the rectangle, hence the
+ * next line is found without going through all the remaining lines. The result is the same
+ * as from the searches of Shape_rect.
+ */
+// ----------------------------------------------------------------------
+
+class RectangleLines
+{
+ public:
+  using Handle = std::size_t;
+
+  RectangleLines(const Fmi::Shape_rect &rect, const OGRLineStringList &lines)
+      : itsLines(lines, rect.xmin(), rect.ymin(), rect.xmax(), rect.ymax())
+  {
+  }
+
+  OGRLineString *pop_front()
+  {
+    const auto first = itsLines.front();
+    return (first == ClipperTools::npos ? nullptr : itsLines.release(first));
+  }
+
+  Handle search(OGRLinearRing &ring, bool cw, double x1, double y1, double &x2, double &y2)
+  {
+    x2 = x1;
+    y2 = y1;
+    return (cw ? itsLines.search_cw(ring, x1, y1, x2, y2)
+               : itsLines.search_ccw(ring, x1, y1, x2, y2));
+  }
+
+  bool found(Handle handle) const { return handle != ClipperTools::npos; }
+  const OGRLineString &line(Handle handle) const { return itsLines.line(handle); }
+  OGRLineString *release(Handle handle) { return itsLines.release(handle); }
+
+  // All the lines in the original order, null if already used
+  const ClipperTools::Lines &lines() const { return itsLines.lines(); }
+
+ private:
+  ClipperTools::RemainingLines itsLines;
+};
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Extend an open ring to the next line along the shape edge, or close it
  *
  * No linestring to move onto found next - meaning we'd either move to the next
@@ -281,9 +432,10 @@ void connect_points(const Fmi::Shape &shape,
  */
 // ----------------------------------------------------------------------
 
+template <typename LineSet>
 void extend_ring(const Fmi::Shape &shape,
                  OGRLinearRing &ring,
-                 std::list<OGRLineString *> &theLines,
+                 LineSet &theLines,
                  bool cw,
                  double x1,
                  double y1,
@@ -291,44 +443,91 @@ void extend_ring(const Fmi::Shape &shape,
                  double y2,
                  double theMaximumSegmentLength)
 {
-  auto best = (cw ? shape.search_cw(&ring, theLines, x1, y1, x2, y2)
-                  : shape.search_ccw(&ring, theLines, x1, y1, x2, y2));
-  if (best != theLines.end())
+  const auto best = theLines.search(ring, cw, x1, y1, x2, y2);
+  if (theLines.found(best))
   {
     // Found a matching linestring to continue to from the same edge we were studying. Move to
     // it and continue building. The line might continue from the same point, in which case we
     // must skip the first point.
 
-    if (x1 != (*best)->getX(0) || y1 != (*best)->getY(0))
+    std::unique_ptr<OGRLineString> line(theLines.release(best));
+
+    if (x1 != line->getX(0) || y1 != line->getY(0))
     {
-      // printf(" -- connect %f,%f => %f,%f
-      // %f,%f\n",x1,y1,x2,y2,(*best)->getX(0),(*best)->getY(0));
       connect_points(shape, ring, cw, x1, y1, x2, y2, theMaximumSegmentLength);
 
-      if (x2 != (*best)->getX(0) || y2 != (*best)->getY(0))
-        ring.addSubLineString(*best);
+      if (x2 != line->getX(0) || y2 != line->getY(0))
+        ring.addSubLineString(line.get());
       else
-        ring.addSubLineString(*best, 1);  // start from 2nd point
+        ring.addSubLineString(line.get(), 1);  // start from 2nd point
     }
     else
     {
-      ring.addSubLineString(*best, 1);  // start from 2nd point
+      ring.addSubLineString(line.get(), 1);  // start from 2nd point
     }
-    delete *best;
-    theLines.erase(best);
   }
   else
   {
     if (x1 != x2 || y1 != y2)
-    {
-      // printf(" ++ connect %f,%f => %f,%f\n",x1,y1,x2,y2);
       connect_points(shape, ring, cw, x1, y1, x2, y2, theMaximumSegmentLength);
-    }
 
     if (x2 == ring.getX(0) && y2 == ring.getY(0))
       ring.closeRings();
   }
 }
+
+// ----------------------------------------------------------------------
+/*!
+ * \brief Connect the lines into rings along the shape edge
+ */
+// ----------------------------------------------------------------------
+
+template <typename LineSet>
+void connect_lines(const Fmi::Shape &shape,
+                   std::list<OGRLinearRing *> &theRings,
+                   LineSet &theLines,
+                   bool cw,
+                   double theMaximumSegmentLength)
+{
+  std::unique_ptr<OGRLinearRing> ring;
+
+  while (true)
+  {
+    if (!ring)
+    {
+      std::unique_ptr<OGRLineString> line(theLines.pop_front());
+      if (!line)
+        break;
+      ring.reset(new OGRLinearRing);
+      ring->addSubLineString(line.get());
+      removeDoubles(*ring);
+    }
+
+    // Proceed clockwise until the ring can be closed or the
+    // start point of another linestring is encountered.
+    // Always make the choice that is next in clockwise order.
+
+    int nr = ring->getNumPoints();
+    double x1 = ring->getX(nr - 1);
+    double y1 = ring->getY(nr - 1);
+    double x2 = ring->getX(0);
+    double y2 = ring->getY(0);
+
+    // No linestring to move onto found next - meaning we'd
+    // either move to the next corner or close the current ring.
+
+    if (!ring->get_IsClosed())
+      extend_ring(shape, *ring, theLines, cw, x1, y1, x2, y2, theMaximumSegmentLength);
+
+    if (ring->get_IsClosed())
+    {
+      removeDoubles(*ring);
+      Fmi::OGR::normalize(*ring);
+      theRings.push_back(ring.release());
+    }
+  }
+}
+
 }  // namespace
 
 
@@ -397,72 +596,99 @@ Fmi::ShapeClipper::~ShapeClipper()
 
 void Fmi::ShapeClipper::reconnectLines(std::list<OGRLineString *> &lines, bool exterior)
 {
+  // Nothing to reconnect if there aren't at least two lines
+  if (lines.size() < 2)
+    return;
+
+  // The lines in the original order, a line joined to another one or closed is set to null
+  std::vector<OGRLineString *> all(lines.begin(), lines.end());
+
   try
   {
-    // Nothing to reconnect if there aren't at least two lines
-    if (lines.size() < 2)
-      return;
+    using ClipperTools::PointKey;
+    using ClipperTools::PointKeyHash;
 
-    for (auto pos1 = lines.begin(); pos1 != lines.end();)
+    // Lines starting from each point in the original order. A few lines are found fastest
+    // by looking at all of them instead.
+    const bool scan = (all.size() <= ClipperTools::max_scanned_lines);
+    std::unordered_map<PointKey, std::vector<std::size_t>, PointKeyHash> starts;
+    if (!scan)
+      for (std::size_t i = 0; i < all.size(); i++)
+        if (all[i]->getNumPoints() > 0)
+          starts[PointKey{all[i]->getX(0), all[i]->getY(0)}].push_back(i);
+
+    // Find matching continuations for a line, if any, in the original order
+    std::vector<std::size_t> matches;
+    auto find_matches = [&all, &starts, &matches, scan](std::size_t i1)
     {
-      auto *line1 = *pos1;
-      int n1 = line1->getNumPoints();
+      matches.clear();
+      const auto &line1 = *all[i1];
+      const int n1 = line1.getNumPoints();
+      if (n1 == 0)
+        return;
+      const double x = line1.getX(n1 - 1);
+      const double y = line1.getY(n1 - 1);
 
-      // Find matching continuations for line1, if any
-
-      OGRLineStringMatches matches;
-
-      for (auto pos2 = lines.begin(); pos2 != lines.end(); ++pos2)
+      if (scan)
       {
-        auto *line2 = *pos2;
-        const int n2 = line2->getNumPoints();
+        for (std::size_t i2 = 0; i2 < all.size(); i2++)
+          if (i2 != i1 && all[i2] != nullptr && all[i2]->getNumPoints() > 0 &&
+              all[i2]->getX(0) == x && all[i2]->getY(0) == y)
+            matches.push_back(i2);
+        return;
+      }
 
-        // Find matching continuations
-        if (n1 != 0 && n2 != 0 && pos1 != pos2 && line1->getX(n1 - 1) == line2->getX(0) &&
-            line1->getY(n1 - 1) == line2->getY(0))
+      const auto pos = starts.find(PointKey{x, y});
+      if (pos != starts.end())
+        for (auto i2 : pos->second)
+          if (i2 != i1 && all[i2] != nullptr)
+            matches.push_back(i2);
+    };
+
+    for (std::size_t i1 = 0; i1 < all.size(); i1++)
+    {
+      auto *line1 = all[i1];
+      if (line1 == nullptr)
+        continue;
+
+      while (true)
+      {
+        find_matches(i1);
+        if (matches.empty())
+          break;
+
+        // Join the best match to line1
+        const auto i2 = best_match(*line1, all, matches);
+        auto *line2 = all[i2];
+
+        line1->addSubLineString(line2, 1, line2->getNumPoints() - 1);
+        delete line2;
+        all[i2] = nullptr;
+
+        // The merge may have closed a linearring if the intersections
+        // have collapsed to a single point. This can happen if there is
+        // a tiny sliver polygon just outside the rectangle, and the
+        // intersection coordinates will be identical.
+
+        if (line1->get_IsClosed())
         {
-          matches.push_back(pos2);
+          auto *ring = new OGRLinearRing;
+          ring->addSubLineString(line1, 0, -1);
+          delete line1;
+          all[i1] = nullptr;
+          if (exterior)
+            addExterior(ring);
+          else
+            addInterior(ring);
+          break;
         }
       }
-
-      if (matches.empty())
-      {
-        ++pos1;
-        continue;
-      }
-
-      auto pos2 = best_match(*line1, matches);
-
-      // Join the best match at pos2 to line1
-      auto *line2 = *pos2;
-      auto n2 = line2->getNumPoints();
-
-      line1->addSubLineString(line2, 1, n2 - 1);
-      delete line2;
-      lines.erase(pos2);
-
-      // The merge may have closed a linearring if the intersections
-      // have collapsed to a single point. This can happen if there is
-      // a tiny sliver polygon just outside the rectangle, and the
-      // intersection coordinates will be identical.
-
-      if (line1->get_IsClosed())
-      {
-        auto *ring = new OGRLinearRing;
-        ring->addSubLineString(line1, 0, -1);
-        if (exterior)
-          addExterior(ring);
-        else
-          addInterior(ring);
-        delete line1;
-        pos1 = lines.erase(pos1);
-        if (pos1 == lines.end())
-          return;
-      }
     }
+    remove_used_lines(lines, all);
   }
   catch (...)
   {
+    remove_used_lines(lines, all);
     throw Fmi::Exception::Trace(BCP, "Operation failed!");
   }
 }
@@ -739,10 +965,6 @@ void Fmi::ShapeClipper::connectLines(std::list<OGRLinearRing *> &theRings,
                                      bool keep_inside,
                                      bool exterior)
 {
-  // printf("CONNECT LINES\n");
-  // for (auto *line : theLines)
-  //  std::cout << "line: " << OGR::exportToWkt(*line) << "\n";
-
   if (theLines.empty())
     return;
 
@@ -753,47 +975,26 @@ void Fmi::ShapeClipper::connectLines(std::list<OGRLinearRing *> &theRings,
   //   CLIP hole    (CW):  cw=true  → CW traversal  → short path
   bool cw = (keep_inside != exterior);
 
-  OGRLinearRing *ring = nullptr;
-
-  while (!theLines.empty() || ring != nullptr)
+  // A rectangle can find the next line along its edges without studying all the lines
+  const auto &shape = *itsShape;
+  if (typeid(shape) == typeid(Shape_rect))
   {
-    if (ring == nullptr)
+    RectangleLines lines(static_cast<const Shape_rect &>(shape), theLines);
+    try
     {
-      ring = new OGRLinearRing;
-      auto *line = theLines.front();
-      theLines.pop_front();
-      ring->addSubLineString(line);
-      removeDoubles(*ring);
-      delete line;
+      connect_lines(shape, theRings, lines, cw, theMaximumSegmentLength);
     }
-
-    // Proceed clockwise until the ring can be closed or the
-    // start point of another linestring is encountered.
-    // Always make the choice that is next in clockwise order.
-
-    int nr = ring->getNumPoints();
-    double x1 = ring->getX(nr - 1);
-    double y1 = ring->getY(nr - 1);
-    double x2 = ring->getX(0);
-    double y2 = ring->getY(0);
-
-    // std::cout << "RING: " << OGR::exportToWkt(*ring) << "\n";
-
-    // printf(" -- RING %f,%f => %f,%f\n",x1,y1,x2,y2);
-
-    // No linestring to move onto found next - meaning we'd
-    // either move to the next corner or close the current ring.
-
-    if (!ring->get_IsClosed())
-      extend_ring(*itsShape, *ring, theLines, cw, x1, y1, x2, y2, theMaximumSegmentLength);
-
-    if (ring->get_IsClosed())
+    catch (...)
     {
-      removeDoubles(*ring);
-      Fmi::OGR::normalize(*ring);
-      theRings.push_back(ring);
-      ring = nullptr;
+      // The used lines have been deleted
+      remove_used_lines(theLines, lines.lines());
+      throw;
     }
+  }
+  else
+  {
+    ListedLines lines(shape, theLines);
+    connect_lines(shape, theRings, lines, cw, theMaximumSegmentLength);
   }
   theLines.clear();
 }
@@ -872,26 +1073,7 @@ void Fmi::ShapeClipper::reconnectWithShape(double theMaximumSegmentLength)
 
     // Then assign the holes to them
 
-    for (auto *hole : itsInteriorRings)
-    {
-      if (itsPolygons.empty())
-        ;
-      else if (itsPolygons.size() == 1)
-        itsPolygons.front()->addRingDirectly(hole);
-      else
-      {
-        OGRPoint point;
-        hole->getPoint(0, &point);
-        for (auto *poly : itsPolygons)
-        {
-          if (poly->getExteriorRing()->isPointInRing(&point, 0) != 0)
-          {
-            poly->addRingDirectly(hole);
-            break;
-          }
-        }
-      }
-    }
+    ClipperTools::assign_holes(itsPolygons, itsInteriorRings);
 
     // Merge all unjoinable lines to one list of lines
 
@@ -942,25 +1124,7 @@ void Fmi::ShapeClipper::reconnectWithoutShape()
 
     // Then assign the holes to them
 
-    for (auto *hole : itsInteriorRings)
-    {
-      if (itsPolygons.size() == 1)
-        itsPolygons.front()->addRing(hole);
-      else
-      {
-        OGRPoint point;
-        hole->getPoint(0, &point);
-        for (auto *poly : itsPolygons)
-        {
-          if (poly->getExteriorRing()->isPointInRing(&point, 0) != 0)
-          {
-            poly->addRingDirectly(hole);
-            break;
-          }
-        }
-      }
-      delete hole;
-    }
+    ClipperTools::assign_holes(itsPolygons, itsInteriorRings);
 
     // Merge all unjoinable lines to one list of lines
 
