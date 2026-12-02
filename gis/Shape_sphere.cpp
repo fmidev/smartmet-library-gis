@@ -382,6 +382,26 @@ double segment_distance(double px, double py, double ax, double ay, double bx, d
   return std::hypot(px - ax - t * dx, py - ay - t * dy);
 }
 
+// Project points in place in one call, failing if any of them fails
+void project_points(OGRCoordinateTransformation* transformation,
+                    std::vector<double>& x,
+                    std::vector<double>& y)
+{
+  if (x.empty())
+    return;
+  std::vector<int> success(x.size(), 0);
+  if (transformation->Transform(x.size(), x.data(), y.data(), nullptr, success.data()) == 0 ||
+      std::find(success.begin(), success.end(), 0) != success.end())
+    throw Fmi::Exception(BCP, "Failed to project a point to be clipped by a sphere");
+}
+
+// A point of an edge at parameter t, projected to the plane
+struct Sample
+{
+  double x;
+  double y;
+};
+
 struct EdgeDensifier
 {
   OGRCoordinateTransformation* transformation;
@@ -395,53 +415,101 @@ struct EdgeDensifier
   double dlat;
   OGRLineString* result;
 
-  void project(double t, double& x, double& y) const
-  {
-    x = lon1 + t * dlon;
-    y = lat1 + t * dlat;
-    if (transformation->Transform(1, &x, &y) == 0)
-      throw Fmi::Exception(BCP, "Failed to project a point to be clipped by a sphere");
-  }
-
   // Add the points strictly between t0 and t1 needed near the circle for the projected edge to
   // follow the true edge within the tolerance. The deviation is estimated at the midpoint and the
-  // quarter points, since the projected edge may also be S-shaped (for example through the
-  // centre); a part which stays inside or outside the circle even when allowing for twice that
-  // deviation is not split.
-  void densify(double t0, double x0, double y0, double t1, double x1, double y1, int depth) const
+  // quarter points (q1, m, q3, projected by the caller), since the projected edge may also be
+  // S-shaped (for example through the centre); a part which stays inside or outside the circle
+  // even when allowing for twice that deviation is not split. The halves reuse the quarter points
+  // as their midpoints, so a split projects only their four new quarter points, in one call.
+  void densify(double t0,
+               const Sample& p0,
+               double t1,
+               const Sample& p1,
+               const Sample& q1,
+               const Sample& m,
+               const Sample& q3,
+               int depth) const
   {
-    if (depth > 40)
-      return;
     double deviation = 0;
-    for (double f : {0.25, 0.75})
-    {
-      double x = 0;
-      double y = 0;
-      project(t0 + f * (t1 - t0), x, y);
-      deviation = std::max(deviation, segment_distance(x, y, x0, y0, x1, y1));
-    }
-    const double tm = 0.5 * (t0 + t1);
-    double xm = 0;
-    double ym = 0;
-    project(tm, xm, ym);
-    deviation = std::max(deviation, segment_distance(xm, ym, x0, y0, x1, y1));
+    for (const auto& q : {q1, q3})
+      deviation = std::max(deviation, segment_distance(q.x, q.y, p0.x, p0.y, p1.x, p1.y));
+    deviation = std::max(deviation, segment_distance(m.x, m.y, p0.x, p0.y, p1.x, p1.y));
     // Only a part which may cross the circle is split: the intersections are what the clipper
     // needs, the parts entirely inside or outside are kept or dropped as they are.
-    const double farthest = std::max(std::hypot(x0 - cx, y0 - cy), std::hypot(x1 - cx, y1 - cy));
+    const double farthest =
+        std::max(std::hypot(p0.x - cx, p0.y - cy), std::hypot(p1.x - cx, p1.y - cy));
     if (deviation <= tolerance || farthest + 2 * deviation < radius ||
-        segment_distance(cx, cy, x0, y0, x1, y1) - 2 * deviation > radius)
+        segment_distance(cx, cy, p0.x, p0.y, p1.x, p1.y) - 2 * deviation > radius)
       return;
-    densify(t0, x0, y0, tm, xm, ym, depth + 1);
-    result->addPoint(xm, ym);
-    densify(tm, xm, ym, t1, x1, y1, depth + 1);
+
+    const double tm = 0.5 * (t0 + t1);
+    // The halves would not be divided further
+    if (depth + 1 > 40)
+    {
+      result->addPoint(m.x, m.y);
+      return;
+    }
+
+    std::vector<double> x;
+    std::vector<double> y;
+    for (double t : {t0 + 0.25 * (tm - t0),
+                     t0 + 0.75 * (tm - t0),
+                     tm + 0.25 * (t1 - tm),
+                     tm + 0.75 * (t1 - tm)})
+    {
+      x.push_back(lon1 + t * dlon);
+      y.push_back(lat1 + t * dlat);
+    }
+    project_points(transformation, x, y);
+
+    densify(t0, p0, tm, m, Sample{x[0], y[0]}, q1, Sample{x[1], y[1]}, depth + 1);
+    result->addPoint(m.x, m.y);
+    densify(tm, m, t1, p1, Sample{x[2], y[2]}, q3, Sample{x[3], y[3]}, depth + 1);
   }
 };
+}  // namespace
+
+// Whether EdgeDensifier::densify may add points to a projected edge from p0 to p1, which is a
+// straight line of the given extent in longitude/latitude (degrees). densify adds none if the
+// sampled deviation d of the curve from the edge satisfies farthest + 2d < radius or
+// distance(centre, edge) - 2d > radius. Every point of the curve is within S/2 of an end point,
+// where S is the length of the curve in the plane, so d <= S/2, and the edge needs no samples if
+// those conditions hold with S in place of 2d. S is bounded above by the length on the ellipsoid
+// (at most 6400 km per radian of the extent) times the largest scale of the projection along
+// the curve. The azimuthal equidistant projection keeps the distances from the centre, its scale
+// is at most rho / (R sin(rho / R)) at distance rho, and the curve is at most its length on the
+// ellipsoid farther than its start. A 10% margin covers the ellipsoid; near the antipode the
+// edge is always sampled.
+
+namespace
+{
+bool may_need_points(double cx,
+                     double cy,
+                     double radius,
+                     double x0,
+                     double y0,
+                     double x1,
+                     double y1,
+                     double dlon,
+                     double dlat)
+{
+  const double geodesic = 6400000 * std::hypot(dlon, dlat) * PI / 180;
+  const double rho = std::max(std::hypot(x0 - cx, y0 - cy), std::hypot(x1 - cx, y1 - cy));
+  const double angle = (rho + geodesic) / 6356752;  // the polar radius gives the largest angle
+  if (angle > 2.5)
+    return true;
+  const double scale = (angle < 1e-6 ? 1 : angle / sin(angle));
+  const double length = 1.1 * scale * geodesic;
+  const double edge_distance = segment_distance(cx, cy, x0, y0, x1, y1);
+  return !(rho + length < radius || edge_distance - length > radius);
+}
 }  // namespace
 
 // Project a line given in longitude/latitude to the azimuthal equidistant plane of the sphere.
 // The edges are straight lines in longitude/latitude, so points are added along them where
 // needed for the projected edges to follow them (an edge whose longitudes differ by over 180
-// degrees goes over the antimeridian, as a straight line in the plane does).
+// degrees goes over the antimeridian, as a straight line in the plane does). The vertices are
+// projected in one call, then the first samples of the edges which may need points in another.
 
 OGRLineString* Shape_sphere::project(const OGRLineString& theLine, OGRLineString* theResult) const
 {
@@ -460,31 +528,71 @@ OGRLineString* Shape_sphere::project(const OGRLineString& theLine, OGRLineString
                           0,
                           theResult};
 
-  double x0 = 0;
-  double y0 = 0;
-  densifier.lon1 = theLine.getX(0);
-  densifier.lat1 = theLine.getY(0);
-  densifier.project(0, x0, y0);
-  theResult->addPoint(x0, y0);
+  // The longitude extents of the edges, going over the antimeridian if shorter
+  auto dlon = [&theLine](int i)
+  {
+    double d = theLine.getX(i) - theLine.getX(i - 1);
+    if (d > 180)
+      d -= 360;
+    else if (d < -180)
+      d += 360;
+    return d;
+  };
+
+  // The vertices in one call
+  std::vector<double> x(n);
+  std::vector<double> y(n);
+  for (int i = 0; i < n; i++)
+  {
+    x[i] = theLine.getX(i);
+    y[i] = theLine.getY(i);
+  }
+  project_points(transformation, x, y);
+
+  // The quarter points and the midpoints of the edges which may need points added, in one call.
+  // An edge needs none if it stays inside or outside the circle by its own projected length,
+  // see may_need_points.
+  std::vector<int> first_sample(n, -1);
+  std::vector<double> sx;
+  std::vector<double> sy;
+  for (int i = 1; i < n; i++)
+  {
+    const double lon1 = theLine.getX(i - 1);
+    const double lat1 = theLine.getY(i - 1);
+    const double d = dlon(i);
+    const double dlat = theLine.getY(i) - lat1;
+    if (!may_need_points(itsXX, itsYY, itsRadius, x[i - 1], y[i - 1], x[i], y[i], d, dlat))
+      continue;
+    first_sample[i] = static_cast<int>(sx.size());
+    for (double t : {0.25, 0.5, 0.75})
+    {
+      sx.push_back(lon1 + t * d);
+      sy.push_back(lat1 + t * dlat);
+    }
+  }
+  project_points(transformation, sx, sy);
+
+  theResult->addPoint(x[0], y[0]);
 
   for (int i = 1; i < n; i++)
   {
-    densifier.lon1 = theLine.getX(i - 1);
-    densifier.lat1 = theLine.getY(i - 1);
-    densifier.dlon = theLine.getX(i) - densifier.lon1;
-    densifier.dlat = theLine.getY(i) - densifier.lat1;
-    if (densifier.dlon > 180)
-      densifier.dlon -= 360;
-    else if (densifier.dlon < -180)
-      densifier.dlon += 360;
-    double x1 = theLine.getX(i);
-    double y1 = theLine.getY(i);
-    if (transformation->Transform(1, &x1, &y1) == 0)
-      throw Fmi::Exception(BCP, "Failed to project a point to be clipped by a sphere");
-    densifier.densify(0, x0, y0, 1, x1, y1, 0);
-    theResult->addPoint(x1, y1);
-    x0 = x1;
-    y0 = y1;
+    const int k = first_sample[i];
+    if (k >= 0)
+    {
+      densifier.lon1 = theLine.getX(i - 1);
+      densifier.lat1 = theLine.getY(i - 1);
+      densifier.dlon = dlon(i);
+      densifier.dlat = theLine.getY(i) - densifier.lat1;
+      densifier.densify(0,
+                        Sample{x[i - 1], y[i - 1]},
+                        1,
+                        Sample{x[i], y[i]},
+                        Sample{sx[k], sy[k]},
+                        Sample{sx[k + 1], sy[k + 1]},
+                        Sample{sx[k + 2], sy[k + 2]},
+                        0);
+    }
+    theResult->addPoint(x[i], y[i]);
   }
   return theResult;
 }
