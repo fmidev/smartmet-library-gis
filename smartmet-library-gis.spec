@@ -4,8 +4,8 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.11.30
-Release: 3%{?dist}.fmi
+Version: 26.12.2
+Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -41,7 +41,7 @@ BuildRequires: make
 BuildRequires: rpm-build
 BuildRequires: double-conversion-devel
 BuildRequires: libcurl-devel >= 7.61.0
-BuildRequires: smartmet-library-macgyver-devel >= 26.11.26
+BuildRequires: smartmet-library-macgyver-devel >= 26.12.2
 BuildRequires: %{smartmet_sfcgal} >= 1.3.1
 %if %{with tests}
 BuildRequires: smartmet-library-regression
@@ -61,7 +61,7 @@ Requires: geos313
 Requires: proj97
 Requires: libtiff >= 4.1
 Requires: libcurl >= 7.61.0
-Requires: smartmet-library-macgyver >= 26.11.26
+Requires: smartmet-library-macgyver >= 26.12.2
 #TestRequires: %{smartmet_boost}-devel
 #TestRequires: %{smartmet_fmt_devel}
 #TestRequires: gcc-c++
@@ -69,8 +69,8 @@ Requires: smartmet-library-macgyver >= 26.11.26
 #TestRequires: geos313-devel
 #TestRequires: smartmet-timezones >= 26.9.26
 #TestRequires: make
-#TestRequires: smartmet-library-macgyver-devel >= 26.11.26
-#TestRequires: smartmet-library-macgyver >= 26.11.26
+#TestRequires: smartmet-library-macgyver-devel >= 26.12.2
+#TestRequires: smartmet-library-macgyver >= 26.12.2
 #TestRequires: smartmet-library-regression
 #TestRequires: smartmet-test-data
 #TestRequires: gtest-devel
@@ -112,7 +112,7 @@ Requires: gcc-c++
 Requires: gdal312-devel
 Requires: proj97-devel
 Requires: libtiff-devel >= 4.1
-Requires: smartmet-library-macgyver-devel >= 26.10.16
+Requires: smartmet-library-macgyver-devel >= 26.12.2
 Obsoletes: libsmartmet-gis-devel < 16.2.20
 
 %description -n %{SPECNAME}-devel
@@ -138,6 +138,15 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Wed Dec  2 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.2-1.fmi
+- Fixed OGR::constructGeometry returning empty geometries and despeckle crashing on empty
+  polygons
+- Fixed PostGIS::read failing on NULL attribute values, and a where clause leaking into
+  later reads on the same connection
+- Fixed CoordinateMatrix::swap, GeometrySmoother throwing for points, and
+  GeometryAmalgamator losing the spatial reference of merged polygons
+- SRTM tile names outside the globe are rejected
+
 * Mon Nov 30 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.11.30-3.fmi
 - Clipping and cutting with a circle or a sphere find the next line along the edge from sorted
   angles instead of studying all the remaining lines. A polygon crossing a sphere thousands of
