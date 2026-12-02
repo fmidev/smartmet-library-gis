@@ -11,6 +11,9 @@ class Shape_sphere : public Shape
  public:
   Shape_sphere(double theX, double theY, double theRadius);
   ~Shape_sphere() override;
+
+  // The number of points projected for clipping or cutting so far by all spheres, for tests
+  static std::size_t projectedPoints();
   Shape_sphere(const Shape_sphere&) = delete;
   Shape_sphere& operator=(const Shape_sphere&) = delete;
 

@@ -3855,6 +3855,54 @@ void polyclip_shape_sphere_long_edges()
 }
 
 
+// Clipping a polygon of many short edges with a sphere projects each vertex once and samples
+// only the few edges near the circle: a wavy ring of 20000 vertices 300-700 km from the centre of
+// a sphere of 500 km crosses the circle 10 times. Projecting three samples of every edge would
+// make four projected points per vertex.
+
+void polyclip_shape_sphere_projected_points()
+{
+  const double r = 500000;
+  const int n = 20000;
+  Fmi::Shape_sptr shape = std::make_shared<Fmi::Shape_sphere>(25, 60, r);
+
+  OGRSpatialReference latlon;
+  latlon.importFromEPSG(4326);
+  latlon.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  OGRSpatialReference ae;
+  ae.SetAE(60, 25, 0, 0);
+  ae.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  std::unique_ptr<OGRCoordinateTransformation> to_latlon(
+      OGRCreateCoordinateTransformation(&ae, &latlon));
+
+  auto* ring = new OGRLinearRing;
+  for (int i = 0; i < n; i++)
+  {
+    const double a = 2 * M_PI * i / n;
+    const double rho = r + 200000 * sin(5 * a);
+    double x = rho * cos(a);
+    double y = rho * sin(a);
+    to_latlon->Transform(1, &x, &y);
+    ring->addPoint(x, y);
+  }
+  ring->closeRings();
+  OGRPolygon polygon;
+  polygon.addRingDirectly(ring);
+
+  const auto before = Fmi::Shape_sphere::projectedPoints();
+  std::unique_ptr<OGRGeometry> clipped(Fmi::OGR::polyclip(polygon, shape));
+  const auto projected = Fmi::Shape_sphere::projectedPoints() - before;
+
+  if (!clipped || clipped->IsEmpty())
+    TEST_FAILED("The test is useless, the clipped polygon is empty");
+
+  const std::size_t limit = n + n / 10;
+  if (projected > limit)
+    TEST_FAILED("Clipping a ring of " + std::to_string(n) + " vertices projected " +
+                std::to_string(projected) + " points, expected at most " + std::to_string(limit));
+  TEST_PASSED();
+}
+
 // polyclip/polycut with a sphere and a maximum segment length (degrees, the units of the
 // longitude/latitude input and output): the segments of the arcs added along the sphere must
 // be at most that long, the areas must agree with OGR Intersection/Difference in
@@ -4309,6 +4357,7 @@ class tests : public tframe::tests
     TEST(lineclip_shape_circle_randomized);
     TEST(polyclip_shape_sphere_long_edges);
     TEST(polyclip_shape_sphere_segment_length);
+    TEST(polyclip_shape_sphere_projected_points);
     TEST(exportToSvg_wiki_examples);
     TEST(exportToWkt_spatialreference);
     TEST(exportToSvg_precision);

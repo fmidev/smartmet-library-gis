@@ -6,6 +6,7 @@
 #include <macgyver/Exception.h>
 #include <sys/types.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <list>
 #include <memory>
@@ -22,6 +23,9 @@ constexpr long DELTA = 1000000000;
 
 namespace
 {
+// The number of points projected for clipping, for the tests only
+std::atomic<std::size_t> projected_points{0};
+
 double distance(double a, double b)
 {
   try
@@ -85,6 +89,11 @@ Shape_sphere::Shape_sphere(double theX, double theY, double theRadius)
   {
     throw Fmi::Exception::Trace(BCP, "Operation failed!");
   }
+}
+
+std::size_t Shape_sphere::projectedPoints()
+{
+  return projected_points.load(std::memory_order_relaxed);
 }
 
 Shape_sphere::~Shape_sphere()
@@ -389,6 +398,7 @@ void project_points(OGRCoordinateTransformation* transformation,
 {
   if (x.empty())
     return;
+  projected_points.fetch_add(x.size(), std::memory_order_relaxed);
   std::vector<int> success(x.size(), 0);
   if (transformation->Transform(x.size(), x.data(), y.data(), nullptr, success.data()) == 0 ||
       std::find(success.begin(), success.end(), 0) != success.end())
