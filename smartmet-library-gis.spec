@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.12.3
-Release: 1%{?dist}.fmi
+Release: 2%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,12 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Thu Dec 3 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.3-2.fmi
+- Polygon clipping rewritten: RectPolygonClipper and CirclePolygonClipper reconnect clipped polygons, fixing many box, rectangle, circle and sphere clipping and cutting cases (touching boundaries, corners, holes, long arcs, maximum segment length); RectClipper renamed to ClipBuilder (ABI change)
+- Fmi::Attribute has a 64-bit integer alternative for PostGIS integer attributes (ABI change)
+- Fixed the projection center of Shape_sphere, the projection info of +init=epsg:NNNN references, GSHHS polygons spanning all longitudes, simplifier and smoother geometry types
+- PointGridding extends its coarse grid over the edge strip and uses stations where the background is missing
+
 * Thu Dec 3 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.3-1.fmi
 - Repackaged due to the ABI change of the date library in macgyver
 
