@@ -2575,7 +2575,9 @@ struct OverlayComparison
 {
   OverlayComparison()
       : wgs84(makeSRS(4326)),
-        target(makeSRSFromProj4("+proj=eqc +datum=WGS84 +units=m")),
+        // Spherical, so that the projection is affine in lon/lat and keeps the touching rings of
+        // the cases valid: since PROJ 9.8 the ellipsoidal eqc uses the meridian distance for y
+        target(makeSRSFromProj4("+proj=eqc +R=6378137 +units=m")),
         ct(OGRCreateCoordinateTransformation(&wgs84, &target)),
         projector(&wgs84, &target)
   {
