@@ -4,8 +4,8 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.3
-Release: 2%{?dist}.fmi
+Version: 26.12.6
+Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,9 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Sun Dec 6 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.6-1.fmi
+- Map geometries are projected about 40 % faster: the vertices of a line are projected in one call, and features far from a projection cut skip the cut overlay
+
 * Thu Dec 3 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.3-2.fmi
 - Polygon clipping rewritten: RectPolygonClipper and CirclePolygonClipper reconnect clipped polygons, fixing many box, rectangle, circle and sphere clipping and cutting cases (touching boundaries, corners, holes, long arcs, maximum segment length); RectClipper renamed to ClipBuilder (ABI change)
 - Fmi::Attribute has a 64-bit integer alternative for PostGIS integer attributes (ABI change)
