@@ -83,15 +83,17 @@ void densifyGeographicKm(OGRLineString* line, double stepKm)
 
   const double stepM = stepKm * 1000.0;
 
-  OGRLineString out;
-  for (int i = 0; i < line->getNumPoints() - 1; ++i)
+  const int n = line->getNumPoints();
+  std::vector<OGRRawPoint> out;
+  out.reserve(n);
+  for (int i = 0; i < n - 1; ++i)
   {
     const double lon0 = line->getX(i);
     const double lat0 = line->getY(i);
     const double lon1 = line->getX(i + 1);
     const double lat1 = line->getY(i + 1);
 
-    out.addPoint(lon0, lat0);
+    out.emplace_back(lon0, lat0);
 
     const double earth_circumference_m = 40075 * 1000;
     double d = 0;
@@ -107,14 +109,12 @@ void densifyGeographicKm(OGRLineString* line, double stepKm)
     for (int s = 1; s < nseg; ++s)
     {
       const double t = static_cast<double>(s) / static_cast<double>(nseg);
-      out.addPoint(lon0 + t * (lon1 - lon0), lat0 + t * (lat1 - lat0));
+      out.emplace_back(lon0 + t * (lon1 - lon0), lat0 + t * (lat1 - lat0));
     }
   }
-  out.addPoint(line->getX(line->getNumPoints() - 1), line->getY(line->getNumPoints() - 1));
+  out.emplace_back(line->getX(n - 1), line->getY(n - 1));
 
-  line->empty();
-  for (int i = 0; i < out.getNumPoints(); ++i)
-    line->addPoint(out.getX(i), out.getY(i));
+  line->setPoints(static_cast<int>(out.size()), out.data());
 }
 
 // ------------------------------ ring helpers ------------------------------
@@ -164,12 +164,33 @@ bool isOnBoundary(const OGRPoint& p, const ProjectionBoundary& b, double tol)
 
 // ------------------------------ Liang-Barsky helpers ------------------------------
 
+// Plain coordinates instead of OGRPoint objects, since the clipping below handles every
+// vertex of the projected geometries
+struct XY
+{
+  double x = 0;
+  double y = 0;
+};
+
 struct ClipHit
 {
   bool ok = false;
-  OGRPoint a;
-  OGRPoint b;
+  XY a;
+  XY b;
 };
+
+void snapToBoundaryPoint(XY& p, const ProjectionBoundary& b, double tol)
+{
+  if (std::abs(p.x - b.minX) <= tol)
+    p.x = b.minX;
+  else if (std::abs(p.x - b.maxX) <= tol)
+    p.x = b.maxX;
+
+  if (std::abs(p.y - b.minY) <= tol)
+    p.y = b.minY;
+  else if (std::abs(p.y - b.maxY) <= tol)
+    p.y = b.maxY;
+}
 
 void finalizeCurrentRun(std::vector<std::unique_ptr<OGRLineString>>& runs,
                         std::unique_ptr<OGRLineString>& cur)
@@ -221,10 +242,10 @@ ClipHit clipSegmentLB(double x0, double y0, double x1, double y1, const Projecti
   }
 
   hit.ok = true;
-  hit.a.setX(x0 + u1 * (x1 - x0));
-  hit.a.setY(y0 + u1 * (y1 - y0));
-  hit.b.setX(x0 + u2 * (x1 - x0));
-  hit.b.setY(y0 + u2 * (y1 - y0));
+  hit.a.x = x0 + u1 * (x1 - x0);
+  hit.a.y = y0 + u1 * (y1 - y0);
+  hit.b.x = x0 + u2 * (x1 - x0);
+  hit.b.y = y0 + u2 * (y1 - y0);
   return hit;
 }
 
@@ -240,19 +261,22 @@ void appendPointIfDifferent(OGRLineString& ls, const OGRPoint& p, double eps)
     ls.addPoint(&p);
 }
 
+void appendPointIfDifferent(OGRLineString& ls, const XY& p, double eps)
+{
+  const int n = ls.getNumPoints();
+  if (n == 0 || !nearlyEqual(ls.getX(n - 1), p.x, eps) || !nearlyEqual(ls.getY(n - 1), p.y, eps))
+    ls.addPoint(p.x, p.y);
+}
+
 void appendSegmentToCurrentRun(std::unique_ptr<OGRLineString>& cur,
-                               const OGRPoint& a,
-                               const OGRPoint& c,
+                               const XY& a,
+                               const XY& c,
                                double eps)
 {
   if (!cur)
     cur = std::make_unique<OGRLineString>();
 
-  if (cur->getNumPoints() == 0)
-    cur->addPoint(&a);
-  else
-    appendPointIfDifferent(*cur, a, eps);
-
+  appendPointIfDifferent(*cur, a, eps);
   appendPointIfDifferent(*cur, c, eps);
 }
 
@@ -392,8 +416,8 @@ std::vector<std::unique_ptr<OGRLineString>> clipProjectedLineToBounds(const OGRL
       continue;
     }
 
-    OGRPoint a = hit.a;
-    OGRPoint c = hit.b;
+    XY a = hit.a;
+    XY c = hit.b;
     snapToBoundaryPoint(a, b, snapTol);
     snapToBoundaryPoint(c, b, snapTol);
 
@@ -654,7 +678,7 @@ void extendEndpointToBound(std::unique_ptr<OGRLineString>& run,
       clipSegmentLB(px, py, px + (dx / len) * bigDist, py + (dy / len) * bigDist, b);
   if (!hit.ok)
     return;
-  OGRPoint bPt = hit.b;
+  OGRPoint bPt(hit.b.x, hit.b.y);
   snapToBoundaryPoint(bPt, b, tol);
   if (atFront)
   {
@@ -870,6 +894,7 @@ class GeometryProjector::Impl
   ProjectionBoundary getProjectionBoundary() const;
   bool isInsideBounds(double x, double y) const;
 
+  double plausibilityMargin() const;
   std::unique_ptr<OGRPoint> projectSinglePoint(double x, double y, bool* success = nullptr) const;
 
   // Polygon splitting: exterior runs => polygon pieces; hole runs => interior rings or boundary
@@ -1111,6 +1136,24 @@ bool GeometryProjector::Impl::isInsideBounds(double x, double y) const
   return pointInBounds(x, y, b.minX, b.minY, b.maxX, b.maxY);
 }
 
+// Reject points that are implausibly far outside the bounding box —
+// these are PROJ sentinel values or degenerate projections that would
+// corrupt polygon rings. Allow a generous margin (10x box size) to
+// avoid rejecting legitimate far-outside points that will be clipped.
+double GeometryProjector::Impl::plausibilityMargin() const
+{
+  const double boxW = m_projectedBounds[2] - m_projectedBounds[0];
+  const double boxH = m_projectedBounds[3] - m_projectedBounds[1];
+  // For small boxes such as zoomed in map tiles the densified vertices next to the box
+  // may be several box sizes away, hence the margin is at least a few densification
+  // steps. A margin as large as the Earth would let through the far side vertices of
+  // for example stereographic projections, which break the clipping.
+  double margin = 10.0 * std::max(boxW, boxH);
+  if (m_densifyKm > 0.0 && m_targetMetresPerUnit > 0.0)
+    margin = std::max(margin, 4.0 * m_densifyKm * 1000.0 / m_targetMetresPerUnit);
+  return margin;
+}
+
 std::unique_ptr<OGRPoint> GeometryProjector::Impl::projectSinglePoint(double x,
                                                                       double y,
                                                                       bool* success) const
@@ -1124,19 +1167,7 @@ std::unique_ptr<OGRPoint> GeometryProjector::Impl::projectSinglePoint(double x,
     return nullptr;
   }
 
-  // Reject points that are implausibly far outside the bounding box —
-  // these are PROJ sentinel values or degenerate projections that would
-  // corrupt polygon rings. Allow a generous margin (10x box size) to
-  // avoid rejecting legitimate far-outside points that will be clipped.
-  const double boxW = m_projectedBounds[2] - m_projectedBounds[0];
-  const double boxH = m_projectedBounds[3] - m_projectedBounds[1];
-  // For small boxes such as zoomed in map tiles the densified vertices next to the box
-  // may be several box sizes away, hence the margin is at least a few densification
-  // steps. A margin as large as the Earth would let through the far side vertices of
-  // for example stereographic projections, which break the clipping.
-  double margin = 10.0 * std::max(boxW, boxH);
-  if (m_densifyKm > 0.0 && m_targetMetresPerUnit > 0.0)
-    margin = std::max(margin, 4.0 * m_densifyKm * 1000.0 / m_targetMetresPerUnit);
+  const double margin = plausibilityMargin();
   const double centerX = 0.5 * (m_projectedBounds[0] + m_projectedBounds[2]);
   const double centerY = 0.5 * (m_projectedBounds[1] + m_projectedBounds[3]);
   if (std::abs(px - centerX) > margin || std::abs(py - centerY) > margin)
@@ -1151,31 +1182,57 @@ std::unique_ptr<OGRPoint> GeometryProjector::Impl::projectSinglePoint(double x,
   return std::make_unique<OGRPoint>(px, py);
 }
 
+// Project the vertices of a line into runs of consecutive points which could be projected.
+// All the vertices are given to GDAL in one call, since projecting them one by one costs
+// several times more than the projection itself (a PROJ context switch, error state
+// handling and temporary allocations for every call).
 std::vector<std::unique_ptr<OGRLineString>>
 GeometryProjector::Impl::projectToProjectedRunsBestEffort(const OGRLineString& geo,
                                                           bool splitAtFailures) const
 {
   std::vector<std::unique_ptr<OGRLineString>> runs;
-  auto cur = std::make_unique<OGRLineString>();
+
+  const int n = geo.getNumPoints();
+  if (n <= 0)
+    return runs;
+
+  std::vector<double> xs(n);
+  std::vector<double> ys(n);
+  geo.getPoints(xs.data(), sizeof(double), ys.data(), sizeof(double));
+
+  std::vector<int> ok(n, FALSE);
+  m_transform->Transform(n, xs.data(), ys.data(), nullptr, ok.data());
+
+  const double margin = plausibilityMargin();
+  const double centerX = 0.5 * (m_projectedBounds[0] + m_projectedBounds[2]);
+  const double centerY = 0.5 * (m_projectedBounds[1] + m_projectedBounds[3]);
+
+  std::vector<OGRRawPoint> cur;
+  cur.reserve(n);
 
   auto flush = [&]()
   {
-    if (cur && cur->getNumPoints() >= 2)
-      runs.push_back(std::move(cur));
-    cur = std::make_unique<OGRLineString>();
+    if (cur.size() >= 2)
+    {
+      auto run = std::make_unique<OGRLineString>();
+      run->setPoints(static_cast<int>(cur.size()), cur.data());
+      runs.push_back(std::move(run));
+    }
+    cur.clear();
   };
 
-  for (int i = 0; i < geo.getNumPoints(); ++i)
+  for (int i = 0; i < n; ++i)
   {
-    bool ok = false;
-    auto p = projectSinglePoint(geo.getX(i), geo.getY(i), &ok);
-    if (!ok || !p)
+    const double px = xs[i];
+    const double py = ys[i];
+    if (ok[i] == FALSE || !std::isfinite(px) || !std::isfinite(py) ||
+        std::abs(px - centerX) > margin || std::abs(py - centerY) > margin)
     {
       if (splitAtFailures)
         flush();
       continue;
     }
-    cur->addPoint(p->getX(), p->getY());
+    cur.emplace_back(px, py);
   }
   flush();  // always flush at end regardless of splitAtFailures
   return runs;
