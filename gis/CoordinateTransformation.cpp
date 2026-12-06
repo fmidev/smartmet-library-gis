@@ -141,9 +141,18 @@ GeometryPtr apply_interrupt(GeometryPtr g,
 
   if (use_cut_geometry && interrupt.cutGeometry)
   {
-    g = make_geometry_ptr(g->Difference(interrupt.cutGeometry.get()));
-    if (is_lost(g))
-      return nullptr;
+    // Most features of a map are far from the cut, and removing nothing from them with
+    // a GEOS overlay costs more than projecting them
+    OGREnvelope env;
+    OGREnvelope cutenv;
+    g->getEnvelope(&env);
+    interrupt.cutGeometry->getEnvelope(&cutenv);
+    if (env.Intersects(cutenv) != 0)
+    {
+      g = make_geometry_ptr(g->Difference(interrupt.cutGeometry.get()));
+      if (is_lost(g))
+        return nullptr;
+    }
   }
 
   if (interrupt.andGeometry)
