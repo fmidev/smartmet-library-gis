@@ -321,6 +321,17 @@ OGRGeometry* Fmi::OGR::createFromWkt(const std::string& wktString,
       throw Fmi::Exception::Trace(BCP, errStr + Fmi::gdalErrorSuffix());
     }
 
+    // The WKT may come from a request. Curved geometries are approximated by linear ones,
+    // which the rest of the code expects and which GEOS handles reliably.
+    if (geom != nullptr && geom->hasCurveGeometry())
+    {
+      OGRGeometry* linear = geom->getLinearGeometry();
+      OGRGeometryFactory::destroyGeometry(geom);
+      if (linear == nullptr)
+        throw Fmi::Exception(BCP, "Failed to convert curved WKT geometry to a linear one");
+      geom = linear;
+    }
+
     if (theEPSGNumber > 0)
     {
       OGRSpatialReference srs;

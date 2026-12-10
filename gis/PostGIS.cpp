@@ -272,9 +272,11 @@ void assign_layer_spatial_reference(OGRGeometryCollection& out, OGRLayer& layer)
 {
   if (layer.GetSpatialRef() == nullptr)
   {
-    auto* wgs84 = new OGRSpatialReference();
+    // assignSpatialReference takes its own reference
+    std::unique_ptr<OGRSpatialReference, OGRSpatialReferenceReleaser> wgs84(
+        new OGRSpatialReference(), OGRSpatialReferenceReleaser());
     wgs84->SetFromUserInput("WGS84");
-    out.assignSpatialReference(wgs84);
+    out.assignSpatialReference(wgs84.get());
   }
   else
   {
