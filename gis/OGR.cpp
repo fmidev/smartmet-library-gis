@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <macgyver/Exception.h>
 #include <cmath>
+#include <memory>
 #include <ogr_geometry.h>
 
 namespace
@@ -54,12 +55,18 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
 
     Fmi::CoordinateTransformation CT2(targetCR, sourceCR);
 
-    unsigned int radius =
-        lround(type == wkbLineString || type == wkbMultiLineString ? theRadiusInMeters
-                                                                   : theRadiusInMeters * 2);
+    const double radius = (type == wkbLineString || type == wkbMultiLineString
+                               ? theRadiusInMeters
+                               : theRadiusInMeters * 2);
     // make the buffer
     CPLErrorReset();
-    boost::scoped_ptr<OGRPolygon> polygon(dynamic_cast<OGRPolygon*>(tmp_geom->Buffer(radius, 20)));
+    std::unique_ptr<OGRGeometry> buffer(tmp_geom->Buffer(radius, 20));
+
+    // A tiny radius may produce an empty buffer
+    if (buffer != nullptr && buffer->IsEmpty())
+      return theGeom->clone();
+
+    auto* polygon = dynamic_cast<OGRPolygon*>(buffer.get());
 
     if (polygon == nullptr)
     {
@@ -93,6 +100,8 @@ OGRGeometry* expandGeometry(const OGRGeometry* theGeom, double theRadiusInMeters
     // the returned ring pointer is to an internal data object of the OGRPolygon.
     // It should not be modified or deleted by the application
     OGRLinearRing* exring(polygon->getExteriorRing());
+    if (exring == nullptr)
+      return theGeom->clone();
 
     // Convert back to original geometry
     CPLErrorReset();
@@ -442,6 +451,16 @@ OGRGeometry* Fmi::OGR::expandGeometry(const OGRGeometry* theGeom, double theRadi
     {
       throw Fmi::Exception::Trace(BCP, "ExpandGeometry failed: theGeom is nullptr!");
     }
+
+    if (!std::isfinite(theRadiusInMeters))
+      throw Fmi::Exception(BCP, "Geometry expansion radius must be finite");
+
+    // Half of the circumference of the Earth covers everything, a larger radius is an input error
+    const double max_radius = 20037508.0;
+    if (theRadiusInMeters > max_radius)
+      throw Fmi::Exception(BCP, "Geometry expansion radius is too large")
+          .addParameter("Radius", fmt::format("{} m", theRadiusInMeters))
+          .addParameter("Maximum", fmt::format("{} m", max_radius));
 
     if (theRadiusInMeters <= 0.0)
       return theGeom->clone();

@@ -275,6 +275,48 @@ void expand_geometry()
 
 // ----------------------------------------------------------------------
 
+void expand_geometry_radius_limits()
+{
+  OGRSpatialReference srs;
+  srs.importFromEPSGA(4326);
+
+  for (const char* wkt : {"POINT (24.9459 60.1921)",
+                          "LINESTRING (24.9459 60.1921, 24.9859 60.2921)",
+                          "MULTILINESTRING ((24 60, 25 60), (24 61, 25 61))"})
+  {
+    OGRGeometry* input_geom = nullptr;
+    OGRGeometryFactory::createFromWkt(wkt, &srs, &input_geom);
+    std::unique_ptr<OGRGeometry> input(input_geom);
+
+    // A radius which rounded to zero metres used to give an empty buffer and a null ring
+    for (double radius : {0.0001, 0.3, 0.6})
+    {
+      std::unique_ptr<OGRGeometry> output(Fmi::OGR::expandGeometry(input.get(), radius));
+      if (!output)
+        TEST_FAILED(fmt::format("Expected a geometry for {} with radius {}", wkt, radius));
+    }
+
+    for (double radius : {1e22, 9.2233699999999999e+21, 3e7, std::nan(""), HUGE_VAL})
+    {
+      bool thrown = false;
+      try
+      {
+        std::unique_ptr<OGRGeometry> output(Fmi::OGR::expandGeometry(input.get(), radius));
+      }
+      catch (...)
+      {
+        thrown = true;
+      }
+      if (!thrown)
+        TEST_FAILED(fmt::format("Expected an exception for {} with radius {}", wkt, radius));
+    }
+  }
+
+  TEST_PASSED();
+}
+
+// ----------------------------------------------------------------------
+
 void exportToSvg_wiki_examples()
 {
   using Fmi::Box;
@@ -4363,6 +4405,7 @@ class tests : public tframe::tests
     TEST(exportToSvg_precision);
     TEST(exportToProj);
     TEST(expand_geometry);
+    TEST(expand_geometry_radius_limits);
     TEST(despeckle);
     TEST(despeckle_geography);
     TEST(construct_geometry);
