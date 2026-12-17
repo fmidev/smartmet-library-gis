@@ -147,9 +147,17 @@ Always uses lon/lat (x/y) ordering during `transform`, regardless of CRS axis or
 
 Analyzes a projected coordinate grid for properties useful in contouring and rendering:
 
-- Whether the grid is valid (no missing values)
-- Whether the grid has clockwise orientation
+- Which cells are valid: no missing coordinates, convex, smaller than 1000 km, and not stretched
+  across a projection discontinuity
+- Which cells are clockwise, and whether the grid seems to be upside down
 - Whether it wraps horizontally (useful for global grids)
+
+The cells next to a pole of a latlon grid are triangles in a polar map, where the pole is a
+point, and they are valid. A thin cell is invalid only if it is at least 10 times longer than
+the cells beside it, as a cell whose corners are at the opposite edges of a world map is: the
+cells near a pole are thin too, since the meridians converge, but as long as their neighbours.
+Cross products which are zero but for rounding errors count as zero in the convexity test,
+since the points of a pole may differ by rounding errors.
 
 ### CoordinateMatrixCache
 
