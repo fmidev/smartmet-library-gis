@@ -33,12 +33,14 @@ class CoordinateMatrix
   }
 
   // data setters are normally not needed, constructing a 1D array of station coordinates
-  // is likely the only exception
+  // is likely the only exception. The hash value no longer describes the coordinates after
+  // a change, hence it becomes Fmi::bad_hash.
   void set(std::size_t i, std::size_t j, double xx, double yy)
   {
     const auto pos = i + j * m_width;
     m_x[pos] = xx;
     m_y[pos] = yy;
+    m_hash = bad_hash;
   }
 
   void set(std::size_t i, std::size_t j, const std::pair<double, double>& xy)
@@ -46,6 +48,7 @@ class CoordinateMatrix
     const auto pos = i + j * m_width;
     m_x[pos] = xy.first;
     m_y[pos] = xy.second;
+    m_hash = bad_hash;
   }
 
   template <typename T>
@@ -54,6 +57,7 @@ class CoordinateMatrix
     const auto pos = i + j * m_width;
     m_x[pos] = xy.X();
     m_y[pos] = xy.Y();
+    m_hash = bad_hash;
   }
 
   // occasionally needed for speed
@@ -62,7 +66,10 @@ class CoordinateMatrix
   // Always uses lon/lat x/y ordering.
   bool transform(const Fmi::CoordinateTransformation& transformation);
 
-  // Hash value calculation
+  // Hash value calculation. The value tells how the matrix was constructed and projected, it
+  // is not calculated from the coordinates. It is Fmi::bad_hash once a coordinate has been
+  // changed with set(), and such a matrix must not be identified by its hash value, for
+  // example in a cache. Fmi::hash_combine keeps a bad hash value bad.
 
   std::size_t hashValue() const { return m_hash; }
 
@@ -76,6 +83,10 @@ class CoordinateMatrix
   std::vector<double> m_x;
   std::vector<double> m_y;
   std::size_t m_hash = 0;
+
+  // Fmi::bad_hash of macgyver/Hash.h, which is not included to keep this header light.
+  // CoordinateMatrix.cpp checks that the values are equal.
+  static constexpr std::size_t bad_hash = 6178996271928UL;
 
 };  // class CoordinateMatrix
 

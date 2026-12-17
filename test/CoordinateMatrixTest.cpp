@@ -1,8 +1,12 @@
 #include "CoordinateMatrix.h"
+#include "CoordinateTransformation.h"
+#include "SpatialReference.h"
+#include <macgyver/Hash.h>
 #include <macgyver/StaticCleanup.h>
 #include <regression/tframe.h>
 #include <iostream>
 #include <string>
+#include <utility>
 
 using namespace std;
 
@@ -40,13 +44,89 @@ void swap()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+// A point which gives its coordinates as X() and Y(), as for example NFmiPoint does
+
+struct Point
+{
+  double x;
+  double y;
+  double X() const { return x; }
+  double Y() const { return y; }
+};
+
+// The hash value tells how the matrix was constructed and projected. A coordinate changed
+// with set() is not part of it, hence the hash value becomes bad: the matrix must then not
+// be identified by its hash value, for example in a cache.
+
+void set_makes_hash_bad()
+{
+  Fmi::CoordinateMatrix grid(3, 2, 0, 0, 2, 1);
+  if (grid.hashValue() == Fmi::bad_hash)
+    TEST_FAILED("A rectilinear grid should have a valid hash value");
+
+  grid.set(1, 1, 5.0, 5.0);
+  if (grid.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value should be bad after set(i, j, x, y)");
+
+  Fmi::CoordinateMatrix pair_grid(3, 2, 0, 0, 2, 1);
+  pair_grid.set(1, 1, std::make_pair(5.0, 5.0));
+  if (pair_grid.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value should be bad after set(i, j, pair)");
+
+  Fmi::CoordinateMatrix point_grid(3, 2, 0, 0, 2, 1);
+  point_grid.set(1, 1, Point{5.0, 5.0});
+  if (point_grid.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value should be bad after set(i, j, point)");
+
+  // Matrices of the same size filled point by point would otherwise have the same hash value,
+  // since a matrix of missing values is identified by its size only
+
+  Fmi::CoordinateMatrix stations(2, 1);
+  stations.set(0, 0, 25.0, 60.0);
+  stations.set(1, 0, 24.0, 65.0);
+  if (stations.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value of a matrix filled point by point should be bad");
+
+  TEST_PASSED();
+}
+
+// ----------------------------------------------------------------------
+
+// A bad hash value stays bad when the coordinates are projected
+
+void transform_keeps_bad_hash()
+{
+  Fmi::CoordinateTransformation transformation("WGS84", "EPSG:3067");
+
+  Fmi::CoordinateMatrix grid(3, 2, 20, 60, 22, 61);
+  grid.transform(transformation);
+  if (grid.hashValue() == Fmi::bad_hash)
+    TEST_FAILED("A projected rectilinear grid should have a valid hash value");
+
+  Fmi::CoordinateMatrix stations(2, 1);
+  stations.set(0, 0, 25.0, 60.0);
+  stations.set(1, 0, 24.0, 65.0);
+  stations.transform(transformation);
+  if (stations.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value should stay bad when the coordinates are projected");
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
   // Overridden message separator
   virtual const char* error_message_prefix() const { return "\n\t"; }
   // Main test suite
-  void test() { TEST(swap); }
+  void test()
+  {
+    TEST(swap);
+    TEST(set_makes_hash_bad);
+    TEST(transform_keeps_bad_hash);
+  }
 };  // class tests
 
 }  // namespace Tests

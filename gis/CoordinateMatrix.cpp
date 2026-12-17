@@ -8,7 +8,8 @@
 namespace Fmi
 {
 // PROJ uses HUGE_VAL as a missing value, hence we do too to avoid unnecessary modifications to
-// data. Note that hash_value() accessor is not usually useful when constructed this way
+// data. The hash value depends on the size only, since all the coordinates are missing, and it
+// becomes Fmi::bad_hash once the coordinates are filled in with set().
 
 CoordinateMatrix::CoordinateMatrix(std::size_t nx, std::size_t ny)
     : m_width{nx},
@@ -17,6 +18,7 @@ CoordinateMatrix::CoordinateMatrix(std::size_t nx, std::size_t ny)
       m_y{std::vector<double>(nx * ny, HUGE_VAL)},
       m_hash(hashValue(nx, ny, 0, 0, nx, ny))
 {
+  static_assert(bad_hash == Fmi::bad_hash, "CoordinateMatrix::bad_hash must equal Fmi::bad_hash");
 }
 
 // Initialize X coordinates to x1...x2 and Y coordinates to y1..y2 with constant step sizes

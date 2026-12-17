@@ -141,6 +141,14 @@ grid.transform(ct);
 
 Always uses lon/lat (x/y) ordering during `transform`, regardless of CRS axis order.
 
+`hashValue()` identifies the matrix by how it was constructed and projected: the size and the
+corners of a rectilinear grid, combined with the hash value of each transformation. It is not
+calculated from the coordinates, hence `set()` makes it `Fmi::bad_hash`, which stays bad through
+`transform()` and `Fmi::hash_combine`. A matrix with a bad hash value must not be identified by
+it, for example in a cache: the contour engine does not cache anything about such a matrix. A
+matrix of missing values, `CoordinateMatrix(nx, ny)`, is identified by its size only until its
+coordinates are set.
+
 ### CoordinateMatrixAnalysis
 
 `#include <gis/CoordinateMatrixAnalysis.h>`
