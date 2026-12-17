@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.12.17
-Release: 1%{?dist}.fmi
+Release: 2%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,9 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Thu Dec 17 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.17-2.fmi
+- Fixed the analysis of grid cells for contouring to accept the triangles next to a pole, which is a point in polar maps, and the thin cells near it: global data had a hole of the size of a grid cell at the pole, with notches along the axes of the map. A thin cell is now rejected only if it is much longer than the cells beside it, as at a projection discontinuity
+
 * Thu Dec 17 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.17-1.fmi
 - Fixed the projected bounds of EPSG coordinate systems to cover the whole area of use instead of the box spanned by two of its corners: the bounds of polar systems such as EPSG:3413 were not even boxes
 
