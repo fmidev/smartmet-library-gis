@@ -9,6 +9,8 @@
 #include <macgyver/StringConversion.h>
 #include <proj/io.hpp>
 #include <sqlite3pp/sqlite3ppext.h>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <sqlite3.h>
 #include <vector>
@@ -28,6 +30,63 @@ EPSGCache g_epsg_cache(default_cache_size);
 double area(const BBox& bbox)
 {
   return (bbox.east - bbox.west) * (bbox.north - bbox.south);
+}
+
+// The bounds of the area of use in native coordinates: the envelope of the edges of the area.
+// The corners alone do not span the area. In a polar system the south west and the north east
+// corner of the area -180...180, 60...90 are a point of the 60th parallel and the pole itself,
+// and in a conic or a transverse projection the edges bulge beyond the corners.
+BBox projected_bounds(const BBox& bbox, int code)
+{
+  const int steps = 1000;  // along each edge
+
+  std::vector<double> x;
+  std::vector<double> y;
+  x.reserve(4 * (steps + 1));
+  y.reserve(4 * (steps + 1));
+
+  for (int i = 0; i <= steps; i++)
+  {
+    // The corners exactly
+    const double lon = (i == steps ? bbox.east : bbox.west + i * (bbox.east - bbox.west) / steps);
+    const double lat =
+        (i == steps ? bbox.north : bbox.south + i * (bbox.north - bbox.south) / steps);
+
+    x.push_back(lon);
+    y.push_back(bbox.south);
+    x.push_back(lon);
+    y.push_back(bbox.north);
+    x.push_back(bbox.west);
+    y.push_back(lat);
+    x.push_back(bbox.east);
+    y.push_back(lat);
+  }
+
+  CoordinateTransformation transformation("WGS84", code);
+  transformation.transform(x, y);
+
+  // The points which cannot be projected are skipped
+  BBox bounds;
+  bool first = true;
+  for (std::size_t i = 0; i < x.size(); i++)
+  {
+    if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
+      continue;
+
+    if (first)
+    {
+      bounds = BBox(x[i], x[i], y[i], y[i]);
+      first = false;
+    }
+    else
+    {
+      bounds.west = std::min(bounds.west, x[i]);
+      bounds.east = std::max(bounds.east, x[i]);
+      bounds.south = std::min(bounds.south, y[i]);
+      bounds.north = std::max(bounds.north, y[i]);
+    }
+  }
+  return bounds;
 }
 
 }  // namespace
@@ -108,14 +167,7 @@ std::optional<EPSG> getInfo(int code)
 
   // Calculate projected bounds
 
-  CoordinateTransformation transformation("WGS84", code);
-  std::vector<double> x{ret->bbox.west, ret->bbox.east};
-  std::vector<double> y{ret->bbox.south, ret->bbox.north};
-  transformation.transform(x, y);
-  ret->bounds.west = x[0];
-  ret->bounds.south = y[0];
-  ret->bounds.east = x[1];
-  ret->bounds.north = y[1];
+  ret->bounds = projected_bounds(ret->bbox, code);
 
   // Cache the result
   g_epsg_cache.insert(code, *ret);

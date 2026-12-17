@@ -88,6 +88,52 @@ void webmercator()
   TEST_PASSED();
 }
 
+// The bounds are those of the whole area of use, not of the box spanned by two of its corners
+
+std::string check_bounds(int code, double west, double east, double south, double north)
+{
+  auto info = Fmi::EPSGInfo::getInfo(code);
+  if (!info)
+    return "Failed to get EPSG info for " + to_string(code);
+
+  const auto& bounds = info->bounds;
+  if (std::abs(bounds.west - west) > 1 || std::abs(bounds.east - east) > 1 ||
+      std::abs(bounds.south - south) > 1 || std::abs(bounds.north - north) > 1)
+    return "Should get bounds " + to_string(west) + "..." + to_string(east) + ", " +
+           to_string(south) + "..." + to_string(north) + " for EPSG " + to_string(code) + ", not " +
+           to_string(bounds.west) + "..." + to_string(bounds.east) + ", " +
+           to_string(bounds.south) + "..." + to_string(bounds.north);
+  return {};
+}
+
+void polar()
+{
+  // NSIDC Sea Ice Polar Stereographic North: the area of use is the cap north of 60N, a disc
+  // around the pole. Its corners -180,60 and 180,90 are a point of the 60th parallel
+  // (-2349829, 2349829) and the pole (0, 0).
+
+  const double r = 3323160.271;  // cs2cs EPSG:4326 EPSG:3413 for 60N 45E
+  auto msg = check_bounds(3413, -r, r, -r, r);
+  if (!msg.empty())
+    TEST_FAILED(msg);
+
+  TEST_PASSED();
+}
+
+void transverse()
+{
+  // ETRS-TM35FIN, the area of use is 19.08...31.59E, 58.84...70.09N and the central meridian
+  // is 27E. The area is widest at its southern edge, the southern edge is southernmost at the
+  // central meridian, and the northern edge is northernmost at the corner farthest from it.
+  // The values are from cs2cs EPSG:4326 EPSG:3067 for these points.
+
+  auto msg = check_bounds(3067, 43547.789, 764796.716, 6522236.148, 7795461.188);
+  if (!msg.empty())
+    TEST_FAILED(msg);
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -99,6 +145,8 @@ class tests : public tframe::tests
     TEST(isvalid);
     TEST(wgs84);
     TEST(webmercator);
+    TEST(polar);
+    TEST(transverse);
   }
 
 };  // class tests
