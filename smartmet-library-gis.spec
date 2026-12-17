@@ -4,7 +4,7 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.12
+Version: 26.12.17
 Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
@@ -138,6 +138,9 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Thu Dec 17 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.17-1.fmi
+- Fixed the projected bounds of EPSG coordinate systems to cover the whole area of use instead of the box spanned by two of its corners: the bounds of polar systems such as EPSG:3413 were not even boxes
+
 * Sat Dec 12 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.12-1.fmi
 - Geometry expansion requires a finite radius not larger than the circumference of the Earth
 - Very small expansion radii no longer produce an invalid geometry
