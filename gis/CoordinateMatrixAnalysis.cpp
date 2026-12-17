@@ -222,14 +222,16 @@ std::size_t detect_shift(const CoordinateMatrix& coords)
   if (maxdist == 0 || shift == 0)  // safety checks
     return 0UL;
 
+  // The jump of a global grid from one edge of the map to the other is about as long as the
+  // map is wide, and the other steps are about as many times shorter as the grid has columns.
+  // The jump must be at least 10 times longer than any other step, as a discontinuity must be
+  // in the analysis of the cells. A rule of 100 times missed the jumps of grids of less than
+  // about 100 columns, which were then not turned around the globe.
+
   for (auto i = 0UL; i < distances.size(); i++)
   {
-    if (i != shift)
-    {
-      // discard the found max shift if it is not huge in comparison to other distances
-      if (distances[i] / maxdist > 0.01)
-        return 0UL;
-    }
+    if (i != shift && distances[i] * 10 > maxdist)
+      return 0UL;
   }
 
   return shift + 1;

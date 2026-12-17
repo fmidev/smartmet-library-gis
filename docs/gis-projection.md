@@ -158,7 +158,9 @@ Analyzes a projected coordinate grid for properties useful in contouring and ren
 - Which cells are valid: no missing coordinates, convex, smaller than 1000 km, and not stretched
   across a projection discontinuity
 - Which cells are clockwise, and whether the grid seems to be upside down
-- Whether it wraps horizontally (useful for global grids)
+- Whether it wraps horizontally (useful for global grids): a global grid whose edges are not
+  at the edges of the map jumps from one edge of the map to the other inside the grid. A jump
+  on the middle row at least 10 times longer than every other step there is taken for one.
 
 The cells next to a pole of a latlon grid are triangles in a polar map, where the pole is a
 point, and they are valid. A thin cell is invalid only if it is at least 10 times longer than

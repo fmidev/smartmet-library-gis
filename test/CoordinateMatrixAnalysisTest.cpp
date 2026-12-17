@@ -185,6 +185,45 @@ void discontinuity()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+// A global grid whose edges are not at the edges of the map jumps from one edge of the map to
+// the other inside the grid, and the jump tells where to turn the grid. The jump is about as
+// long as the map is wide and the other steps are about as many times shorter as the grid has
+// columns, which the jump must be found for coarse grids too.
+
+void wraparound_shift()
+{
+  // Grids from half a cell east of the prime meridian, whose cell around the antimeridian is
+  // cut by the edges of a map from 180W to 180E: the shift is the first column east of 180E
+  struct Case
+  {
+    double step;
+    std::size_t shift;
+  };
+  for (const auto& test : {Case{1.0, 180}, Case{2.5, 72}, Case{5.0, 36}, Case{10.0, 18}})
+  {
+    const double first = test.step / 2;
+    const auto coords =
+        latlon_grid("EPSG:3857", test.step, first, -60, first + 360 - test.step, 60);
+    const auto shift = Fmi::analysis(coords).shift;
+    if (shift != test.shift)
+      TEST_FAILED(fmt::format("The jump of a grid of {} degrees should be at column {}, not {}",
+                              test.step,
+                              test.shift,
+                              shift));
+  }
+
+  // A regional grid has no jump
+
+  const auto coords = latlon_grid("EPSG:3857", 10, 0, 50, 40, 70);
+  const auto shift = Fmi::analysis(coords).shift;
+  if (shift != 0)
+    TEST_FAILED(fmt::format("A regional grid should not be shifted, not by {} columns", shift));
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -196,6 +235,7 @@ class tests : public tframe::tests
     TEST(pole);
     TEST(pointed_pole);
     TEST(discontinuity);
+    TEST(wraparound_shift);
   }
 };  // class tests
 
