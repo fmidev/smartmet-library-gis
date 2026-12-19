@@ -149,6 +149,14 @@ it, for example in a cache: the contour engine does not cache anything about suc
 matrix of missing values, `CoordinateMatrix(nx, ny)`, is identified by its size only until its
 coordinates are set.
 
+Coordinates made point by point can still be identified if the caller knows how they were
+made: `CoordinateMatrix(nx, ny, x, y, hash)` takes the coordinates row by row together with a
+hash value describing them, for example the hash of a grid geometry and the options used to
+build the matrix. The hash value must differ from those of the other constructors, and the
+caller is responsible for different coordinates never sharing one: the size or the bounds of
+the matrix are not enough. `transform()` combines the hash value with the transformation as
+usual, and a later `set()` still makes it bad.
+
 ### CoordinateMatrixAnalysis
 
 `#include <gis/CoordinateMatrixAnalysis.h>`

@@ -21,6 +21,19 @@ CoordinateMatrix::CoordinateMatrix(std::size_t nx, std::size_t ny)
   static_assert(bad_hash == Fmi::bad_hash, "CoordinateMatrix::bad_hash must equal Fmi::bad_hash");
 }
 
+// Coordinates made and identified by the caller
+CoordinateMatrix::CoordinateMatrix(
+    std::size_t nx, std::size_t ny, std::vector<double> x, std::vector<double> y, std::size_t hash)
+    : m_width{nx}, m_height{ny}, m_x{std::move(x)}, m_y{std::move(y)}, m_hash(hash)
+{
+  if (m_x.size() != nx * ny || m_y.size() != nx * ny)
+    throw Fmi::Exception(BCP, "Coordinate vector sizes do not match the matrix size")
+        .addParameter("nx", std::to_string(nx))
+        .addParameter("ny", std::to_string(ny))
+        .addParameter("x", std::to_string(m_x.size()))
+        .addParameter("y", std::to_string(m_y.size()));
+}
+
 // Initialize X coordinates to x1...x2 and Y coordinates to y1..y2 with constant step sizes
 CoordinateMatrix::CoordinateMatrix(
     std::size_t nx, std::size_t ny, double x1, double y1, double x2, double y2)

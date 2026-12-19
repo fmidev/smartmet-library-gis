@@ -17,6 +17,15 @@ class CoordinateMatrix
   CoordinateMatrix(std::size_t nx, std::size_t ny);
   // init to a rectilinear grid
   CoordinateMatrix(std::size_t nx, std::size_t ny, double x1, double y1, double x2, double y2);
+  // Coordinates made by the caller, x and y row by row. The hash value must identify how the
+  // coordinates were made, for example a grid geometry and the options used, and must differ
+  // from the hash values of the other constructors. Fmi::bad_hash means the coordinates cannot
+  // be identified. Setting a coordinate later still makes the hash value bad.
+  CoordinateMatrix(std::size_t nx,
+                   std::size_t ny,
+                   std::vector<double> x,
+                   std::vector<double> y,
+                   std::size_t hash);
 
   // size accessors
   std::size_t width() const { return m_width; }

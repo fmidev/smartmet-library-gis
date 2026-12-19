@@ -1,6 +1,7 @@
 #include "CoordinateMatrix.h"
 #include "CoordinateTransformation.h"
 #include "SpatialReference.h"
+#include <macgyver/Exception.h>
 #include <macgyver/Hash.h>
 #include <macgyver/StaticCleanup.h>
 #include <regression/tframe.h>
@@ -115,6 +116,44 @@ void transform_keeps_bad_hash()
   TEST_PASSED();
 }
 
+// ----------------------------------------------------------------------
+
+// Coordinates made and identified by the caller
+
+void identified_coordinates()
+{
+  const std::size_t hash = 0x1234567;
+  Fmi::CoordinateMatrix grid(2, 1, {25.0, 24.0}, {60.0, 65.0}, hash);
+  if (grid.hashValue() != hash)
+    TEST_FAILED("The hash value given by the caller should be kept");
+  if (grid.x(1, 0) != 24.0 || grid.y(1, 0) != 65.0)
+    TEST_FAILED("The coordinates should be stored row by row");
+
+  Fmi::CoordinateMatrix other(2, 1, {25.0, 24.0}, {60.0, 65.0}, hash + 1);
+  if (other.hashValue() == grid.hashValue())
+    TEST_FAILED("The hash value should come from the caller, not from the coordinates");
+
+  Fmi::CoordinateTransformation transformation("WGS84", "EPSG:3067");
+  grid.transform(transformation);
+  if (grid.hashValue() == hash || grid.hashValue() == Fmi::bad_hash)
+    TEST_FAILED("Projecting should combine the hash value with the transformation");
+
+  grid.set(0, 0, 0.0, 0.0);
+  if (grid.hashValue() != Fmi::bad_hash)
+    TEST_FAILED("The hash value should be bad after set()");
+
+  try
+  {
+    Fmi::CoordinateMatrix wrong(2, 2, {1.0, 2.0}, {1.0, 2.0}, hash);
+    TEST_FAILED("Coordinates of the wrong size should be refused");
+  }
+  catch (const Fmi::Exception&)
+  {
+  }
+
+  TEST_PASSED();
+}
+
 // Test driver
 class tests : public tframe::tests
 {
@@ -126,6 +165,7 @@ class tests : public tframe::tests
     TEST(swap);
     TEST(set_makes_hash_bad);
     TEST(transform_keeps_bad_hash);
+    TEST(identified_coordinates);
   }
 };  // class tests
 
