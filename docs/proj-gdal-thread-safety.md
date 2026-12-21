@@ -1487,3 +1487,28 @@ For SmartMet this closes the loop opened in §4.2: once this GDAL is
 deployed, `OGRSpatialReferenceFactory::make_crs()` can call `Freeze()`
 on the master objects, and the per-thread sample stores keep working
 unchanged — clones of a frozen master are writable by design.
+
+## 13. Driver registration: `GDALAllRegister()` (2026-12-21)
+
+`GDALAllRegister()` (and `OGRRegisterAll()`, which calls it) is not thread
+safe, and not only on the first call:
+
+* Concurrent first calls crash while the drivers are being registered, for
+  example in `GDALRegister_WMS()`, whose mini-driver table is a plain global
+  container.
+* Every later call still runs `GDALDriverManager::AutoLoadDrivers()`, which
+  rescans the driver plugins and frees shared state without a lock.
+  AddressSanitizer catches two threads freeing the same string there
+  (GDAL 3.12).
+
+With 4 threads calling it at once, 58 % of runs crashed when no registration
+had been done, and 2–4 % when one call had already finished. One call at a
+time never failed (0/300).
+
+SmartMet loads its engines and plugins into one process and initializes them
+in parallel threads, and several of them registered the drivers on their own.
+This was the cause of an intermittent SIGSEGV when the WMS plugin tests
+started. So every caller now uses `Fmi::gdalRegisterAll()` from
+`gis/GdalRegister.h`, which calls `GDALAllRegister()` once per process with
+`std::call_once`. Do not call `GDALAllRegister()` or `OGRRegisterAll()`
+directly in code that may run in the server.

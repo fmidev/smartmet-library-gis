@@ -1,6 +1,6 @@
 // ======================================================================
 /*!
- * \note The user is responsible for calling OGRRegisterAll() in the
+ * \note The user is responsible for calling Fmi::gdalRegisterAll() (GdalRegister.h) in the
  *       application init phase.
  */
 // ======================================================================

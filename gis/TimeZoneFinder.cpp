@@ -5,6 +5,7 @@
 // ======================================================================
 
 #include "TimeZoneFinder.h"
+#include "GdalRegister.h"
 #include <fmt/format.h>
 #include <macgyver/Exception.h>
 #include <algorithm>
@@ -1187,7 +1188,7 @@ TimeZoneFinder::TimeZoneFinder(const std::string& theSource,
 {
   try
   {
-    GDALAllRegister();  // cheap after the first call
+    gdalRegisterAll();
     auto ds = open_source(theSource);
     OGRLayer* layer = (theLayer.empty() ? ds->GetLayer(0) : ds->GetLayerByName(theLayer.c_str()));
     if (layer == nullptr)
