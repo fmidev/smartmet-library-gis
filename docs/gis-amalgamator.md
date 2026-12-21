@@ -15,6 +15,7 @@ Both are in `Fmi::` and live alongside the rest of `gis/`.
 
 Fmi::GeometryAmalgamator amalg;
 amalg.lengthLimit(0.01);              // CRS units (e.g. degrees)
+amalg.lengthLimit(1000, Fmi::GeometryAmalgamator::Unit::Metre);  // or metres / degrees
 amalg.areaLimit(0.0);                 // CRS units squared (0 disables)
 amalg.mainlandArea(1000);             // km²: bypass the cluster CDT for big polygons
 amalg.mainlandAmalgamate(true);       // run a per-polygon CDT on bypassed mainlands
@@ -27,6 +28,14 @@ simp.type(Fmi::GeometrySimplifier::Type::VisvalingamWhyatt);
 simp.tolerance(1.5e-4);                // CRS units squared
 simp.apply(geoms);
 ```
+
+The length and area limits are by default in the units of the coordinate system of the geometries, which
+makes the same number mean very different distances in geographic and projected data. With
+`Unit::Metre` (square metres for the area) or `Unit::Degree` (square degrees) the limits are converted to
+the units of the spatial reference of the first geometry when `apply()` runs: a degree is 111.195 km, one
+degree of latitude on the mean Earth radius, and projected units are scaled by their size in metres. A
+converted limit needs geometries with a spatial reference. `lengthLimit(crs)` and `areaLimit(crs)` return
+the limits in the units of a given spatial reference.
 
 The amalgamator's pipeline is:
 

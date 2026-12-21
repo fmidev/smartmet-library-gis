@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <ogr_geometry.h>
+#include <ogr_spatialref.h>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -86,13 +87,15 @@ void check_densified_size(const std::vector<const OGRPolygon*>& cluster,
     for (int i = 0, n = poly->getNumInteriorRings(); i < n; ++i)
       count += densified_ring_size(poly->getInteriorRing(i), maxLen);
     if (count > max_densified_vertices)
-      throw Fmi::Exception(BCP,
-                           fmt::format("Polygon amalgamation length {} is too small for the data: "
-                                       "the triangulation would need over {} vertices. The length "
-                                       "is in the units of the coordinate system of the map, "
-                                       "metres in projected systems and degrees in geographic ones",
-                                       lengthLimit,
-                                       max_densified_vertices));
+      throw Fmi::Exception(
+          BCP,
+          fmt::format("Polygon amalgamation length {} is too small for the data: "
+                      "the triangulation would need over {} vertices. The length "
+                      "is in the units of the coordinate system of the map, "
+                      "metres in projected systems and degrees in geographic ones, "
+                      "unless the length is given with a unit",
+                      lengthLimit,
+                      max_densified_vertices));
   }
 }
 
@@ -808,7 +811,101 @@ void emit_mainlands(const std::vector<FlatPoly>& polys,
   }
 }
 
+// Metres in one degree: one degree of latitude on the mean Earth radius
+constexpr double metres_per_degree = 6371008.8 * M_PI / 180.0;
+
+const char* unit_name(GeometryAmalgamator::Unit theUnit)
+{
+  switch (theUnit)
+  {
+    case GeometryAmalgamator::Unit::Coordinate:
+      return "coordinate units";
+    case GeometryAmalgamator::Unit::Metre:
+      return "metres";
+    case GeometryAmalgamator::Unit::Degree:
+      return "degrees";
+  }
+  return "?";
+}
+
+// Metres in one coordinate unit of the spatial reference
+double metres_per_unit(const OGRSpatialReference& theCRS)
+{
+  if (theCRS.IsGeographic() != 0)
+  {
+    const double radians = theCRS.GetAngularUnits(nullptr);  // radians per unit
+    return 6371008.8 * radians;
+  }
+  return theCRS.GetLinearUnits(nullptr);  // metres per unit
+}
+
+// Convert a length in the given unit to coordinate units
+double to_coordinate_units(double theValue,
+                           GeometryAmalgamator::Unit theUnit,
+                           const OGRSpatialReference* theCRS,
+                           const char* theName)
+{
+  if (theUnit == GeometryAmalgamator::Unit::Coordinate || theValue <= 0)
+    return theValue;
+
+  if (theCRS == nullptr)
+    throw Fmi::Exception(
+        BCP,
+        fmt::format("Cannot convert the polygon amalgamation {} {} {} to the units "
+                    "of the coordinate system, the geometry has none",
+                    theName,
+                    theValue,
+                    unit_name(theUnit)));
+
+  const double metres =
+      (theUnit == GeometryAmalgamator::Unit::Metre ? theValue : theValue * metres_per_degree);
+  const double scale = metres_per_unit(*theCRS);
+  if (!(scale > 0) || !std::isfinite(scale))
+    throw Fmi::Exception(BCP,
+                         fmt::format("Cannot convert the polygon amalgamation {} to the units of "
+                                     "the coordinate system: unknown unit size",
+                                     theName));
+  return metres / scale;
+}
+
+// The spatial reference of the first geometry having one
+const OGRSpatialReference* first_crs(const std::vector<OGRGeometryPtr>& theGeoms)
+{
+  for (const auto& geom : theGeoms)
+    if (geom && geom->getSpatialReference() != nullptr)
+      return geom->getSpatialReference();
+  return nullptr;
+}
+
 }  // namespace
+
+double GeometryAmalgamator::lengthLimit(const OGRSpatialReference* crs) const
+{
+  try
+  {
+    return to_coordinate_units(m_lengthLimit, m_lengthUnit, crs, "length");
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
+
+double GeometryAmalgamator::areaLimit(const OGRSpatialReference* crs) const
+{
+  try
+  {
+    // The square root of an area is a length in the same unit
+    if (m_areaUnit == Unit::Coordinate || m_areaLimit <= 0)
+      return m_areaLimit;
+    const double side = to_coordinate_units(std::sqrt(m_areaLimit), m_areaUnit, crs, "area");
+    return side * side;
+  }
+  catch (...)
+  {
+    throw Fmi::Exception::Trace(BCP, "Operation failed!");
+  }
+}
 
 void GeometryAmalgamator::apply(std::vector<OGRGeometryPtr>& geoms) const
 {
@@ -817,13 +914,18 @@ void GeometryAmalgamator::apply(std::vector<OGRGeometryPtr>& geoms) const
     if (m_lengthLimit <= 0 && m_areaLimit <= 0)
       return;
 
+    // The limits in the coordinate units of the geometries
+    const auto* crs = first_crs(geoms);
+    const double length_limit = lengthLimit(crs);
+    const double area_limit = areaLimit(crs);
+
     // If only area filtering, no amalgamation needed
-    if (m_lengthLimit <= 0)
+    if (length_limit <= 0)
     {
       std::vector<OGRGeometryPtr> result;
       for (const auto& geom : geoms)
         if (geom && !geom->IsEmpty())
-          decompose(geom.get(), m_areaLimit, result);
+          decompose(geom.get(), area_limit, result);
       geoms = std::move(result);
       return;
     }
@@ -853,7 +955,7 @@ void GeometryAmalgamator::apply(std::vector<OGRGeometryPtr>& geoms) const
     std::vector<bool> is_mainland = find_mainlands(polys, m_mainlandArea);
 
     // Steps 1-3: cluster the non-mainland polygons, see cluster_polygons.
-    auto clusters = cluster_polygons(polys, is_mainland, m_lengthLimit);
+    auto clusters = cluster_polygons(polys, is_mainland, length_limit);
 
     // Step 4: process each cluster independently. Singletons short-circuit the CDT entirely
     // (they cannot merge with anything). Multi-member clusters go through the existing
@@ -868,9 +970,9 @@ void GeometryAmalgamator::apply(std::vector<OGRGeometryPtr>& geoms) const
     // data this drops thousands of small clusters that would otherwise dominate the cost.
     std::vector<OGRGeometryPtr> result;
     for (const auto& [_, members] : clusters)
-      process_cluster(members, polys, m_minTotalArea, m_lengthLimit, m_areaLimit, result);
+      process_cluster(members, polys, m_minTotalArea, length_limit, area_limit, result);
 
-    emit_mainlands(polys, is_mainland, m_mainlandAmalgamate, m_lengthLimit, m_areaLimit, result);
+    emit_mainlands(polys, is_mainland, m_mainlandAmalgamate, length_limit, area_limit, result);
 
     geoms = std::move(result);
   }
@@ -886,6 +988,8 @@ std::size_t GeometryAmalgamator::hash_value() const
   {
     auto hash = Fmi::hash_value(m_lengthLimit);
     Fmi::hash_combine(hash, Fmi::hash_value(m_areaLimit));
+    Fmi::hash_combine(hash, Fmi::hash_value(static_cast<int>(m_lengthUnit)));
+    Fmi::hash_combine(hash, Fmi::hash_value(static_cast<int>(m_areaUnit)));
     Fmi::hash_combine(hash, Fmi::hash_value(m_minTotalArea));
     Fmi::hash_combine(hash, Fmi::hash_value(m_mainlandArea));
     Fmi::hash_combine(hash, Fmi::hash_value(m_mainlandAmalgamate));

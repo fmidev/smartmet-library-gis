@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.12.21
-Release: 2%{?dist}.fmi
+Release: 3%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,8 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Dec 21 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.21-3.fmi
+- GeometryAmalgamator length and area limits may be given in metres or degrees (Unit::Metre, Unit::Degree) and are then converted to the units of the coordinate system of the geometries; by default they stay in coordinate units. ABI change: the class has new members, smartmet-engine-gis and smartmet-plugin-wms must be rebuilt
 * Mon Dec 21 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.21-2.fmi
 - Added Fmi::gdalRegisterAll(), which registers the GDAL drivers once per process: concurrent GDALAllRegister() calls corrupt the heap, even after the first call has finished
 

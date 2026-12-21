@@ -14,14 +14,41 @@
 #include <cstddef>
 #include <vector>
 
+class OGRSpatialReference;
+
 namespace Fmi
 {
 
 class GeometryAmalgamator
 {
  public:
-  void lengthLimit(double limit) { m_lengthLimit = limit; }
-  void areaLimit(double limit) { m_areaLimit = limit; }
+  // The unit of the length and area limits. Coordinate means the units of the coordinate
+  // system of the geometries (metres in most projected systems, degrees in geographic ones),
+  // for areas their square. Metre and Degree limits are converted to the coordinate units of
+  // the geometries when applied, a degree being 111.195 km (one degree of latitude on the
+  // mean Earth radius) and for areas a square degree that squared.
+  enum class Unit
+  {
+    Coordinate,
+    Metre,
+    Degree
+  };
+
+  void lengthLimit(double limit, Unit unit = Unit::Coordinate)
+  {
+    m_lengthLimit = limit;
+    m_lengthUnit = unit;
+  }
+  void areaLimit(double limit, Unit unit = Unit::Coordinate)
+  {
+    m_areaLimit = limit;
+    m_areaUnit = unit;
+  }
+
+  // The limits in the coordinate units of the given spatial reference. Throws if a
+  // Metre or Degree limit is given and the spatial reference is null.
+  double lengthLimit(const OGRSpatialReference* crs) const;
+  double areaLimit(const OGRSpatialReference* crs) const;
 
   // Optional speedup hint: any cluster whose total geographic area (km^2) is
   // below this threshold is skipped before triangulation. The cluster's total
@@ -57,10 +84,12 @@ class GeometryAmalgamator
   void apply(std::vector<OGRGeometryPtr>& geoms) const;
 
  private:
-  double m_lengthLimit = 0;     // max gap triangle edge length (coordinate units)
-  double m_areaLimit = 0;       // min polygon area to keep (coordinate units^2)
-  double m_minTotalArea = 0;    // optional pre-CDT cluster total-area filter (km^2)
-  double m_mainlandArea = 0;    // optional pre-CDT mainland-bypass threshold (km^2)
+  double m_lengthLimit = 0;  // max gap triangle edge length (m_lengthUnit)
+  double m_areaLimit = 0;    // min polygon area to keep (m_areaUnit squared)
+  Unit m_lengthUnit = Unit::Coordinate;
+  Unit m_areaUnit = Unit::Coordinate;
+  double m_minTotalArea = 0;          // optional pre-CDT cluster total-area filter (km^2)
+  double m_mainlandArea = 0;          // optional pre-CDT mainland-bypass threshold (km^2)
   bool m_mainlandAmalgamate = false;  // run isolated CDT on bypassed mainland
 };
 
