@@ -1,6 +1,7 @@
 #include "GeometryAmalgamator.h"
 #include <ankerl/unordered_dense.h>
 #include <boost/geometry.hpp>
+#include <fmt/format.h>
 #include <macgyver/Exception.h>
 #include <macgyver/Hash.h>
 #include <algorithm>
@@ -42,6 +43,57 @@ CDT::VertInd add_vertex(const OGRPoint& pt,
   vertices.emplace_back(pt.getX(), pt.getY());
   vertex_map.insert({pt, idx});
   return idx;
+}
+
+// Upper bound for the vertices of one triangulation after edge densification. Every edge is
+// split into pieces no longer than half the length limit, so a length limit far below the
+// resolution of the data multiplies the vertex count without bound: 0.03 meant as degrees but
+// applied to a metric projection of a European country table needs over ten billion vertices,
+// which exhausts any server's memory long before the 32-bit vertex index overflows. Legitimate
+// settings stay far below this limit: the gshhs_h Northern Baltic test needs 0.7 million.
+constexpr double max_densified_vertices = 10'000'000;
+
+// Number of vertices a ring contributes after densification, counted in floating point so that
+// an absurd ratio cannot overflow
+double densified_ring_size(const OGRLineString* ring, double maxLen)
+{
+  if (ring == nullptr)
+    return 0;
+
+  const int n = ring->getNumPoints();
+  if (n < 4)
+    return 0;
+
+  double count = 0;
+  for (int i = 1; i < n; i++)
+  {
+    const double len =
+        std::hypot(ring->getX(i) - ring->getX(i - 1), ring->getY(i) - ring->getY(i - 1));
+    count += std::max(1.0, std::ceil(len / maxLen));
+  }
+  return count;
+}
+
+// Refuse a triangulation which would need more vertices than max_densified_vertices
+void check_densified_size(const std::vector<const OGRPolygon*>& cluster,
+                          double maxLen,
+                          double lengthLimit)
+{
+  double count = 0;
+  for (const auto* poly : cluster)
+  {
+    count += densified_ring_size(poly->getExteriorRing(), maxLen);
+    for (int i = 0, n = poly->getNumInteriorRings(); i < n; ++i)
+      count += densified_ring_size(poly->getInteriorRing(i), maxLen);
+    if (count > max_densified_vertices)
+      throw Fmi::Exception(BCP,
+                           fmt::format("Polygon amalgamation length {} is too small for the data: "
+                                       "the triangulation would need over {} vertices. The length "
+                                       "is in the units of the coordinate system of the map, "
+                                       "metres in projected systems and degrees in geographic ones",
+                                       lengthLimit,
+                                       max_densified_vertices));
+  }
 }
 
 // Extract vertices and constraint edges from a ring, densifying edges longer than maxLen
@@ -299,9 +351,7 @@ double ring_signed_area(const std::vector<CDT::V2d<double>>& pts)
 }
 
 // 2D cross product of (b - a) x (c - b). Zero means a-b-c are collinear.
-double cross2d(const CDT::V2d<double>& a,
-               const CDT::V2d<double>& b,
-               const CDT::V2d<double>& c)
+double cross2d(const CDT::V2d<double>& a, const CDT::V2d<double>& b, const CDT::V2d<double>& c)
 {
   return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
 }
@@ -404,8 +454,7 @@ std::vector<bool> classify_triangles(const CDT::Triangulation<double>& cdt,
       const auto& v0 = cdt.vertices[tri.vertices[0]];
       const auto& v1 = cdt.vertices[tri.vertices[1]];
       const auto& v2 = cdt.vertices[tri.vertices[2]];
-      accepted[i] = (edge_length(v0, v1) <= lengthLimit &&
-                     edge_length(v1, v2) <= lengthLimit &&
+      accepted[i] = (edge_length(v0, v1) <= lengthLimit && edge_length(v1, v2) <= lengthLimit &&
                      edge_length(v2, v0) <= lengthLimit);
     }
     // depth even > 0: hole interior, leave rejected.
@@ -584,6 +633,7 @@ void amalgamate_cluster(const std::vector<const OGRPolygon*>& cluster,
   std::vector<CDT::V2d<double>> vertices;
   std::vector<CDT::Edge> edges;
   const double maxEdgeLen = lengthLimit / 2.0;
+  check_densified_size(cluster, maxEdgeLen, lengthLimit);
   for (const auto* p : cluster)
     extract_polygon(p, maxEdgeLen, vertex_map, vertices, edges);
 

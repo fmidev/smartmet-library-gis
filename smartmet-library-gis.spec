@@ -4,7 +4,7 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.18
+Version: 26.12.21
 Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
@@ -138,6 +138,8 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Dec 21 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.21-1.fmi
+- Refuse polygon amalgamation when the length limit is so small that the densified triangulation would need over 10 million vertices: amalgamation_length=0.03 meant as degrees but applied to a European country table in EPSG:3067 metres asked for billions of vertices and exhausted 64 GB of memory
 * Fri Dec 18 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.18-1.fmi
 - Fixed the analysis of grid cells for contouring to accept the triangles next to a pole, which is a point in polar maps, and the thin cells near it: global data had a hole of the size of a grid cell at the pole, with notches along the axes of the map. A thin cell is now rejected only if it is much longer than the cells beside it, as at a projection discontinuity
 - CoordinateMatrix::set() now makes the hash value of the matrix Fmi::bad_hash: the hash value tells how the matrix was constructed and projected, not what was set, and matrices of the same size filled point by point had the same hash value. Users of the hash value must not cache matrices with a bad hash value

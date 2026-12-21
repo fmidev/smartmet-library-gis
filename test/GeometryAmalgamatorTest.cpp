@@ -232,6 +232,27 @@ void merged_keeps_spatial_reference()
 }
 
 // Test driver
+// A length limit far below the resolution of the data must be refused before the densified
+// triangulation exhausts memory (0.03 meant as degrees but applied in metres)
+void tiny_length_refused()
+{
+  std::vector<OGRGeometryPtr> geoms;
+  geoms.push_back(make_square(0, 0, 1000000));
+  geoms.push_back(make_square(1000000, 0, 1000000));  // touching, hence the same cluster
+
+  GeometryAmalgamator amalgamator;
+  amalgamator.lengthLimit(0.03);  // 8 edges of 1000 km in 0.015 m pieces: 530 million vertices
+  try
+  {
+    amalgamator.apply(geoms);
+  }
+  catch (...)
+  {
+    TEST_PASSED();
+  }
+  TEST_FAILED("Expected the amalgamation to be refused");
+}
+
 class tests : public tframe::tests
 {
   virtual const char* error_message_prefix() const { return "\n\t"; }
@@ -244,6 +265,7 @@ class tests : public tframe::tests
     TEST(archipelago_with_mainland);
     TEST(none_disabled);
     TEST(merged_keeps_spatial_reference);
+    TEST(tiny_length_refused);
   }
 };
 
