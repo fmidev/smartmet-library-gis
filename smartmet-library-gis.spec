@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.12.21
-Release: 1%{?dist}.fmi
+Release: 2%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,6 +138,9 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Mon Dec 21 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.21-2.fmi
+- Added Fmi::gdalRegisterAll(), which registers the GDAL drivers once per process: concurrent GDALAllRegister() calls corrupt the heap, even after the first call has finished
+
 * Mon Dec 21 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.21-1.fmi
 - Refuse polygon amalgamation when the length limit is so small that the densified triangulation would need over 10 million vertices: amalgamation_length=0.03 meant as degrees but applied to a European country table in EPSG:3067 metres asked for billions of vertices and exhausted 64 GB of memory
 * Fri Dec 18 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.18-1.fmi
