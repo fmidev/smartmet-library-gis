@@ -147,6 +147,14 @@ Cuts at the antimeridian (±180°). The projection is valid only for one hemisph
 
 Cuts at specific longitude bands where the projection becomes undefined.
 
+### Transverse Mercator — `+proj=tmerc`, `+proj=utm`, `+proj=gstmerc`
+
+Valid for the hemisphere within 90° of the central meridian on the equator. The interrupt clips
+to a circle of 89.9° (89.5° for `gstmerc`) around (`lon_0`, `lat_0`). A UTM zone is a transverse
+Mercator projection about the central meridian of the zone, `6 × zone − 183`°, so EPSG:3067
+(`+proj=utm +zone=35`) is clipped around 27°E. Without the clip, polygons on the far side of the
+globe project to garbage, which a map of Finland would show as land covering the whole map.
+
 ---
 
 ## Antimeridian Wrapping

@@ -2112,6 +2112,59 @@ TEST(GeometryProjectorTests, Interrupt_TpeqdAntimeridianMidpoint)
 //   1. cutGeometry is set (antipodal disc cut); shapeClips is empty (no old rect).
 //   2. The cut disc is a small region: its bounding box spans < 5° in both axes.
 //   3. The cut disc is centred near the antipodal point (lon_0+180°, −lat_0).
+// UTM is a transverse Mercator projection about the central meridian of its zone, so it needs
+// the same hemisphere clip as tmerc. Without it, polygons on the far side of the globe project to
+// garbage, which clipped to a map of Finland in EPSG:3067 became rectangles covering the map.
+TEST(GeometryProjectorTests, Interrupt_UtmClipsAroundTheZoneCentralMeridian)
+{
+  static GdalInitGuard guard;
+
+  struct Case
+  {
+    const char* name;
+    const char* srs;
+    double near_lon;  // within 90 degrees of the central meridian
+    double far_lon;   // over 90 degrees from it
+  };
+  const std::vector<Case> cases = {
+      {"EPSG:3067 (zone 35, 27E)", "EPSG:3067", 25, 147},
+      {"zone 2 (171W)", "+proj=utm +zone=2 +datum=WGS84 +units=m", -150, 10},
+      {"zone 33 south (15E)", "+proj=utm +zone=33 +south +datum=WGS84 +units=m", 20, -100},
+  };
+
+  for (const auto& tc : cases)
+  {
+    Fmi::SpatialReference srs(tc.srs);
+    auto intr = Fmi::interruptGeometry(srs);
+    ASSERT_TRUE(intr.andGeometry) << tc.name << ": expected a hemisphere clip";
+
+    OGRPoint near_point(tc.near_lon, 10);
+    OGRPoint far_point(tc.far_lon, 10);
+    EXPECT_TRUE(intr.andGeometry->Contains(&near_point)) << tc.name << ": near point clipped";
+    EXPECT_FALSE(intr.andGeometry->Contains(&far_point)) << tc.name << ": far point kept";
+  }
+}
+
+// A polygon on the far side of the globe, over 90 degrees from (27E,0N), projects to nothing
+TEST(GeometryProjectorTests, Interrupt_UtmCutsPolygonsOnTheFarSide)
+{
+  static GdalInitGuard guard;
+
+  Fmi::SpatialReference wgs84(4326);
+  Fmi::SpatialReference tm35fin("EPSG:3067");
+  Fmi::CoordinateTransformation ct(wgs84, tm35fin);
+  OGRLinearRing ring;
+  ring.addPoint(125, -40);
+  ring.addPoint(150, -40);
+  ring.addPoint(150, -12);
+  ring.addPoint(125, -12);
+  ring.addPoint(125, -40);
+  OGRPolygon australia;
+  australia.addRing(&ring);
+  std::unique_ptr<OGRGeometry> out(ct.transformGeometry(australia, 50.0));
+  EXPECT_TRUE(!out || out->IsEmpty()) << "Eastern Australia in EPSG:3067 should be cut away";
+}
+
 TEST(GeometryProjectorTests, Interrupt_LaeaAntipodeCut)
 {
   static GdalInitGuard guard;

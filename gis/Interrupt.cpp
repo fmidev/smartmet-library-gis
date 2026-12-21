@@ -632,13 +632,25 @@ Interrupt interruptGeometry(const SpatialReference& theSRS)
     if (!opt_name)
       return result;
 
-    const auto& name = *opt_name;
+    auto name = *opt_name;
 
     const auto opt_lon_0 = theSRS.projInfo().getDouble("lon_0");
-    const auto lon_0 = opt_lon_0 ? *opt_lon_0 : 0.0;
+    auto lon_0 = opt_lon_0 ? *opt_lon_0 : 0.0;
 
     const auto opt_lat_0 = theSRS.projInfo().getDouble("lat_0");
-    const auto lat_0 = opt_lat_0 ? *opt_lat_0 : 0.0;
+    auto lat_0 = opt_lat_0 ? *opt_lat_0 : 0.0;
+
+    // UTM is a transverse Mercator projection about the central meridian of its zone
+    if (name == "utm")
+    {
+      const auto zone = theSRS.projInfo().getDouble("zone");
+      if (zone)
+      {
+        name = "tmerc";
+        lon_0 = 6 * *zone - 183;
+        lat_0 = 0;
+      }
+    }
 
     // If general oblique transformation such as rotated latlon, cut the Antarctic in half at the
     // central meridian. -60 is large enough to make the cut, since Drake passage is below
