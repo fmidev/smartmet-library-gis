@@ -70,6 +70,13 @@ const Fmi::SpatialReference& src = ct.getSourceCS();
 const Fmi::SpatialReference& dst = ct.getTargetCS();
 ```
 
+`transformGeometry` cuts geographic geometries with the interrupts of the target projection
+(see [gis-interrupts.md](gis-interrupts.md)) before projecting them. The interrupts depend only on
+the target, so they are built once per `CoordinateTransformation` on first use and reused for every
+geometry it transforms. Building them involves GEOS operations, so use one transformation for all
+the features of a table instead of one per feature. A feature whose envelope does not touch the cut
+geometry of the interrupts is not overlaid with it at all.
+
 ---
 
 ## GeometryProjector

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <list>
+#include <mutex>
 #include <ogr_geometry.h>
 #include <string>
 #include <utility>
@@ -114,7 +115,8 @@ bool is_lost(const GeometryPtr& g)
 // Cut and clip the geometry with the interrupts of the target projection. Returns nullptr
 // if nothing remains.
 GeometryPtr apply_interrupt(GeometryPtr g,
-                            Interrupt& interrupt,
+                            const Interrupt& interrupt,
+                            const OGREnvelope& cutEnvelope,
                             double densifyKm,
                             bool use_cut_geometry)
 {
@@ -125,14 +127,14 @@ GeometryPtr apply_interrupt(GeometryPtr g,
       return nullptr;
   }
 
-  for (auto& shape : interrupt.shapeCuts)
+  for (auto shape : interrupt.shapeCuts)  // copy, the OGR API takes a non-const reference
   {
     g = make_geometry_ptr(OGR::polycut(*g, shape, densifyKm));
     if (is_lost(g))
       return nullptr;
   }
 
-  for (auto& shape : interrupt.shapeClips)
+  for (auto shape : interrupt.shapeClips)  // copy, the OGR API takes a non-const reference
   {
     g = make_geometry_ptr(OGR::polyclip(*g, shape, densifyKm));
     if (is_lost(g))
@@ -144,10 +146,8 @@ GeometryPtr apply_interrupt(GeometryPtr g,
     // Most features of a map are far from the cut, and removing nothing from them with
     // a GEOS overlay costs more than projecting them
     OGREnvelope env;
-    OGREnvelope cutenv;
     g->getEnvelope(&env);
-    interrupt.cutGeometry->getEnvelope(&cutenv);
-    if (env.Intersects(cutenv) != 0)
+    if (env.Intersects(cutEnvelope) != 0)
     {
       g = make_geometry_ptr(g->Difference(interrupt.cutGeometry.get()));
       if (is_lost(g))
@@ -164,7 +164,6 @@ GeometryPtr apply_interrupt(GeometryPtr g,
   return g;
 }
 }  // namespace
-
 
 class CoordinateTransformation::Impl
 {
@@ -198,10 +197,37 @@ class CoordinateTransformation::Impl
 
   Impl& operator=(const Impl&) = delete;
 
+  // The interrupts depend only on the target projection, but building them involves GEOS
+  // operations. They are built once on first use instead of once per transformed geometry,
+  // which dominated reading large tables such as GSHHG coastlines into LAEA projections.
+  struct Interrupts
+  {
+    Interrupt interrupt;
+    OGREnvelope targetEnvelope;  // interruptEnvelope() of the target
+    OGREnvelope cutEnvelope;     // envelope of interrupt.cutGeometry
+  };
+
+  const Interrupts& interrupts() const
+  {
+    std::call_once(m_interrupts_once,
+                   [this]()
+                   {
+                     m_interrupts.interrupt = interruptGeometry(m_target);
+                     m_interrupts.targetEnvelope = interruptEnvelope(m_target);
+                     if (m_interrupts.interrupt.cutGeometry)
+                       m_interrupts.interrupt.cutGeometry->getEnvelope(&m_interrupts.cutEnvelope);
+                   });
+    return m_interrupts;
+  }
+
   const SpatialReference m_source;
   const SpatialReference m_target;
   OGRCoordinateTransformationFactory::Ptr m_transformation;
   std::size_t m_hash = 0;
+
+ private:
+  mutable std::once_flag m_interrupts_once;
+  mutable Interrupts m_interrupts;
 };
 
 CoordinateTransformation::CoordinateTransformation(const CoordinateTransformation& other)
@@ -373,12 +399,12 @@ OGRGeometry* CoordinateTransformation::transformGeometry(const OGRGeometry& geom
     if (impl->m_target.isGeographic() && impl->m_source.get()->IsSame(impl->m_target.get()))
       return clip_to_projected_bounds(geom, projector).release();
 
-    auto target_envelope = interruptEnvelope(impl->m_target);
+    const auto& interrupts = impl->interrupts();
+    const auto& interrupt = interrupts.interrupt;
+    const auto& target_envelope = interrupts.targetEnvelope;
 
     OGREnvelope shape_envelope;
     geom.getEnvelope(&shape_envelope);
-
-    Interrupt interrupt = interruptGeometry(impl->m_target);
 
     if (interrupt.empty())
     {
@@ -391,6 +417,7 @@ OGRGeometry* CoordinateTransformation::transformGeometry(const OGRGeometry& geom
 
     auto g = apply_interrupt(make_geometry_ptr(geom.clone()),
                              interrupt,
+                             interrupts.cutEnvelope,
                              projector.getDensifyResolutionKm(),
                              use_cut_geometry);
     if (!g)

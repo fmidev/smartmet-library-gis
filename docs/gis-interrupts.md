@@ -89,8 +89,12 @@ if (!interrupt.empty()) {
 
 // Now project safely
 Fmi::CoordinateTransformation ct(wgs84, targetSRS);
-OGRGeometry* projected = ct.transformGeometry(*geom);
+ct.transform(*geom);
 ```
+
+`CoordinateTransformation::transformGeometry` does all of the above itself, so the manual steps are
+needed only before the plain `transform()`. It builds the interrupts once per
+`CoordinateTransformation` on first use and reuses them for every geometry it transforms.
 
 ---
 
