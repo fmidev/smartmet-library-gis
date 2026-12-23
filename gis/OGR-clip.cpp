@@ -1073,6 +1073,55 @@ void do_polygon_to_polygons(const OGRPolygon *theGeom,
 
 // ----------------------------------------------------------------------
 /*!
+ * \brief Test if a ring is wholly beyond one side of the box
+ *
+ * All its points are then left of, right of, below or above the box, and so is everything
+ * the ring encloses. A point on an edge of the box is not beyond that edge, and neither is
+ * a coordinate which is not a number.
+ *
+ * The test ends at the first point which shows that the ring is beyond no side. For a ring
+ * which goes through the box that is one of its first points.
+ */
+// ----------------------------------------------------------------------
+
+bool beyond_box(const OGRLinearRing* theRing, const Box& theBox)
+{
+  if (theRing == nullptr)
+    return false;
+
+  const int n = theRing->getNumPoints();
+  if (n == 0)
+    return false;
+
+  const double xmin = theBox.xmin();
+  const double ymin = theBox.ymin();
+  const double xmax = theBox.xmax();
+  const double ymax = theBox.ymax();
+
+  bool left = true;
+  bool right = true;
+  bool below = true;
+  bool above = true;
+
+  for (int i = 0; i < n; ++i)
+  {
+    const double x = theRing->getX(i);
+    const double y = theRing->getY(i);
+
+    left = left && x < xmin;
+    right = right && x > xmax;
+    below = below && y < ymin;
+    above = above && y > ymax;
+
+    if (!(left || right || below || above))
+      return false;
+  }
+
+  return true;
+}
+
+// ----------------------------------------------------------------------
+/*!
  * \brief Clip OGR geometry
  */
 // ----------------------------------------------------------------------
@@ -1086,6 +1135,15 @@ void do_polygon(const OGRPolygon *theGeom,
 {
   try
   {
+    // A polygon whose exterior is wholly beyond one side of the box has nothing in the box.
+    // When a map is clipped to a tile almost all of its polygons are such, and one pass over
+    // the exterior settles them without copying or analysing any ring. The result is the
+    // same as before: nothing is added. Cutting keeps such a polygon, which is left to the
+    // cutters.
+
+    if (keep_inside && theGeom != nullptr && beyond_box(theGeom->getExteriorRing(), theBox))
+      return;
+
     if (keep_polygons)
       do_polygon_to_polygons(theGeom, theBuilder, theBox, max_length, keep_inside);
     else

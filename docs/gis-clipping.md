@@ -41,6 +41,23 @@ OGRGeometry* result = Fmi::OGR::polycut(*geom, box, maxSegmentLength);
 
 The returned pointer is owned by the caller and must be deleted.
 
+### Polygons beyond the box
+
+When a map is clipped to a tile, almost all of its polygons are far from the box. `lineclip`
+and `polyclip` with a `Box` therefore begin with one pass over the exterior ring of each
+polygon: if all its points are left of the box, or all right of it, all below it or all above
+it, nothing of the polygon is in the box, and the polygon is skipped without copying or
+analysing its rings. The pass ends at the first point which shows that the exterior is beyond
+no side of the box, which for a polygon going through the box is one of its first points.
+
+A point on an edge of the box is not beyond that edge, so a polygon touching the box is clipped
+as before and the results are the same with and without the pass. Cutting keeps such polygons
+and is not changed, and neither is clipping with a `Shape`.
+
+Measured with the country polygons of Natural Earth (4234 polygons, 548 000 points) and boxes
+of a few degrees: about 1 ms instead of 5 ms as polygons and 0.6-1 ms instead of 1.3 ms as
+lines. What remains is mostly the pass over the points.
+
 ### How polygons are clipped into polygons
 
 `polyclip` and `polycut` with a `Box` or a `Shape_rect`, and the polygon clipping of

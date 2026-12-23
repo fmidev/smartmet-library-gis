@@ -1550,6 +1550,151 @@ void clip_corner_cases()
   TEST_PASSED();
 }
 
+// Every polygon of a geometry the other way around
+void reverse_polygons(OGRGeometry* geom)
+{
+  if (auto* poly = dynamic_cast<OGRPolygon*>(geom))
+  {
+    for (auto* ring : *poly)
+      ring->reversePoints();
+  }
+  else if (auto* coll = dynamic_cast<OGRGeometryCollection*>(geom))
+  {
+    for (int i = 0; i < coll->getNumGeometries(); i++)
+      reverse_polygons(coll->getGeometryRef(i));
+  }
+}
+
+// Polygons which have nothing inside the box: far from it in each direction, outside it by a
+// hair, touching it from the outside, or bent around a corner of it so that only the bounding
+// boxes overlap. Each one is clipped alone, and then as a member of a multipolygon and of a
+// collection in every position, where the other members must come out as if it was not there.
+// Both ring orientations are tried: a polygon wholly inside the box keeps the orientation it
+// came with, and the lines of a clipped polygon follow its rings.
+
+void clip_outside_box()
+{
+  using namespace Fmi;
+  Box box(0, 0, 10, 10, 10, 10);
+
+  // clang-format off
+  const std::vector<std::string> outside = {
+      // far away to the left, right, below and above
+      "((-30 2,-20 2,-20 8,-30 8,-30 2))",
+      "((20 2,30 2,30 8,20 8,20 2))",
+      "((2 -30,8 -30,8 -20,2 -20,2 -30))",
+      "((2 20,8 20,8 30,2 30,2 20))",
+      // far away beyond the corners
+      "((-30 -30,-20 -30,-20 -20,-30 -20,-30 -30))",
+      "((20 -30,30 -30,30 -20,20 -20,20 -30))",
+      "((-30 20,-20 20,-20 30,-30 30,-30 20))",
+      "((20 20,30 20,30 30,20 30,20 20))",
+      // much larger than the box, with a hole
+      "((-5000 -4000,-1000 -4000,-1000 6000,-5000 6000,-5000 -4000),(-4000 -3000,-4000 5000,-2000 5000,-2000 -3000,-4000 -3000))",
+      // beside the box at a distance which no intersection could resolve
+      "((-5 2,-1e-300 2,-1e-300 8,-5 8,-5 2))",
+      "((10.000000000000002 2,15 2,15 8,10.000000000000002 8,10.000000000000002 2))",
+      "((2 -5,8 -5,8 -1e-300,2 -1e-300,2 -5))",
+      "((2 10.000000000000002,8 10.000000000000002,8 15,2 15,2 10.000000000000002))",
+      // touching the box from the outside: along an edge, at a corner, with one vertex
+      "((-5 2,0 2,0 8,-5 8,-5 2))",
+      "((-5 -5,0 -5,0 0,-5 0,-5 -5))",
+      "((-5 3,0 5,-5 7,-5 3))",
+      "((10 10,15 10,15 15,10 15,10 10))",
+      // bent around the lower left corner: the bounding box covers the box
+      "((-5 -5,15 -5,15 -1,-1 -1,-1 15,-5 15,-5 -5))",
+      // a ring around the box at a distance: the box is in the hole
+      "((-50 -50,50 -50,50 50,-50 50,-50 -50),(-20 -20,-20 20,20 20,20 -20,-20 -20))"};
+  // clang-format on
+
+  // Members with something in the box, and what remains of them
+  const std::string inside = "((2 2,4 2,4 4,2 4,2 2))";
+  const std::string across = "((8 4,12 4,12 6,8 6,8 4))";
+
+  const std::string nothing = "GEOMETRYCOLLECTION EMPTY";
+
+  // What remains of the two, as polygons and as lines, by the orientation of the input
+  const std::string polygons[2] = {
+      "MULTIPOLYGON (((2 2,4 2,4 4,2 4,2 2)),((8 4,10 4,10 6,8 6,8 4)))",
+      "MULTIPOLYGON (((2 2,2 4,4 4,4 2,2 2)),((8 4,10 4,10 6,8 6,8 4)))"};
+  const std::string lines[2] = {
+      "GEOMETRYCOLLECTION (POLYGON ((2 2,4 2,4 4,2 4,2 2)),LINESTRING (10 6,8 6,8 4,10 4))",
+      "GEOMETRYCOLLECTION (POLYGON ((2 2,2 4,4 4,4 2,2 2)),LINESTRING (10 4,8 4,8 6,10 6))"};
+
+  int errors = 0;
+
+  auto check = [&box, &errors](const std::string& wkt,
+                               bool reversed,
+                               const std::string& ok_polygons,
+                               const std::string& ok_lines)
+  {
+    OGRGeometry* geom = nullptr;
+    if (OGRGeometryFactory::createFromWkt(wkt.c_str(), nullptr, &geom) != OGRERR_NONE)
+      throw std::runtime_error("Failed to parse input " + wkt);
+    std::unique_ptr<OGRGeometry> input(geom);
+
+    if (reversed)
+      reverse_polygons(input.get());
+
+    std::unique_ptr<OGRGeometry> clipped(OGR::polyclip(*input, box));
+    std::string ret = OGR::exportToWkt(*clipped);
+    if (ret != ok_polygons)
+    {
+      ++errors;
+      std::cerr << "\n\tpolyclip:\t" << wkt << (reversed ? " (reversed)" : "") << "\n\texpected:\t"
+                << ok_polygons << "\n\tresult  :\t" << ret << "\n";
+    }
+
+    clipped.reset(OGR::lineclip(*input, box));
+    ret = OGR::exportToWkt(*clipped);
+    if (ret != ok_lines)
+    {
+      ++errors;
+      std::cerr << "\n\tlineclip:\t" << wkt << (reversed ? " (reversed)" : "") << "\n\texpected:\t"
+                << ok_lines << "\n\tresult  :\t" << ret << "\n";
+    }
+  };
+
+  for (const auto& far : outside)
+  {
+    for (int reversed = 0; reversed < 2; reversed++)
+    {
+      // alone
+      check("POLYGON " + far, reversed != 0, nothing, nothing);
+      // the only member
+      check("MULTIPOLYGON (" + far + ")", reversed != 0, nothing, nothing);
+      // the first, the middle and the last member
+      check("MULTIPOLYGON (" + far + "," + inside + "," + across + ")",
+            reversed != 0,
+            polygons[reversed],
+            lines[reversed]);
+      check("MULTIPOLYGON (" + inside + "," + far + "," + across + ")",
+            reversed != 0,
+            polygons[reversed],
+            lines[reversed]);
+      check("MULTIPOLYGON (" + inside + "," + across + "," + far + ")",
+            reversed != 0,
+            polygons[reversed],
+            lines[reversed]);
+      // in a collection, also nested
+      check(
+          "GEOMETRYCOLLECTION (POLYGON " + far + ",POLYGON " + inside + ",POLYGON " + across + ")",
+          reversed != 0,
+          polygons[reversed],
+          lines[reversed]);
+      check("GEOMETRYCOLLECTION (POLYGON " + inside + ",GEOMETRYCOLLECTION (POLYGON " + far +
+                ",MULTIPOLYGON (" + far + "," + across + ")))",
+            reversed != 0,
+            polygons[reversed],
+            lines[reversed]);
+    }
+  }
+
+  if (errors > 0)
+    TEST_FAILED("Test failed with " + std::to_string(errors) + " errors");
+  TEST_PASSED();
+}
+
 void polyclip_shape_rect_slivers()
 {
   RandomSlivers::polygons(true, true);
@@ -4372,6 +4517,7 @@ class tests : public tframe::tests
     TEST(lineclip_randomized);
     TEST(linecut_randomized);
     TEST(clip_corner_cases);
+    TEST(clip_outside_box);
     TEST(linecut);
     TEST(polycut);
     TEST(polycut_shape_multiple_touches);
