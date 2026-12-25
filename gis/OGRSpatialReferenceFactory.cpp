@@ -307,7 +307,9 @@ std::shared_ptr<OGRSpatialReference> parse_crs(const std::string& theDesc)
   std::shared_ptr<OGRSpatialReference> sr(new OGRSpatialReference, release_crs);
 
   CPLErrorReset();
-  auto err = sr->SetFromUserInput(desc.c_str());
+  // The definition may come from a request: no files or URLs
+  auto err = sr->SetFromUserInput(desc.c_str(),
+                                  OGRSpatialReference::SET_FROM_USER_INPUT_LIMITATIONS_get());
   if (err != OGRERR_NONE)
   {
     if (theDesc == desc)
@@ -480,8 +482,12 @@ std::optional<int> get_epsg(const OGRSpatialReference &crs)
         {
           if (node->GetChildCount() != 2)
             return {};
+          const auto *owner = node->GetChild(0);
           const auto *value = node->GetChild(1);
-          if (value == nullptr)
+          if (owner == nullptr || value == nullptr)
+            return {};
+          // Codes of other authorities are not EPSG codes, nor always numbers (OGC:CRS84)
+          if (std::string("EPSG") != owner->GetValue())
             return {};
           return Fmi::stoi(value->GetValue());
         }

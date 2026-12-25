@@ -1,6 +1,10 @@
 #include "Interrupt.h"
 #include "ProjInfo.h"
 #include "SpatialReference.h"
+#include <cstdio>
+#include <fstream>
+#include <macgyver/Exception.h>
+#include <unistd.h>
 #include <macgyver/StaticCleanup.h>
 #include <regression/tframe.h>
 #include <atomic>
@@ -203,6 +207,62 @@ void fmi_datum()
 // A +init=epsg:NNNN definition must get the same projection info as EPSG:NNNN, otherwise
 // for example the interrupt geometry of the projection is not generated
 
+// Definitions are accepted in all forms, but not as the name of a file or a URL to read
+void definition_forms()
+{
+  for (const char* desc : {"EPSG:3067",
+                           "+init=epsg:3067",
+                           "WGS84",
+                           "+proj=stere +lat_0=90 +lat_ts=60 +lon_0=20 +R=6371220 +units=m +no_defs",
+                           "urn:ogc:def:crs:EPSG::3067",
+                           "http://www.opengis.net/def/crs/EPSG/0/3067",
+                           "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+                           "OGC:CRS84"})
+  {
+    try
+    {
+      Fmi::SpatialReference crs(desc);
+      if (crs.get() == nullptr)
+        TEST_FAILED(std::string("No spatial reference for ") + desc);
+    }
+    catch (const Fmi::Exception&)
+    {
+      TEST_FAILED(std::string("Failed to create a spatial reference from ") + desc);
+    }
+  }
+
+  if (Fmi::SpatialReference("OGC:CRS84").getEPSG())
+    TEST_FAILED("OGC:CRS84 should not have an EPSG code");
+  if (Fmi::SpatialReference("EPSG:3067").getEPSG() != 3067)
+    TEST_FAILED("The EPSG code of EPSG:3067 should be 3067");
+
+  const std::string filename = "/tmp/smartmet-gis-test-" + std::to_string(getpid()) + ".prj";
+  {
+    std::ofstream out(filename);
+    out << "+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs\n";
+  }
+
+  bool accepted = false;
+  for (const std::string& desc :
+       {filename, std::string("http://127.0.0.1:1/crs"), std::string("https://127.0.0.1:1/crs")})
+  {
+    try
+    {
+      Fmi::SpatialReference crs(desc);
+      accepted = true;
+    }
+    catch (const Fmi::Exception&)
+    {
+    }
+  }
+  std::remove(filename.c_str());
+
+  if (accepted)
+    TEST_FAILED("A file or a URL should not be accepted as a definition");
+
+  TEST_PASSED();
+}
+
 void init_epsg()
 {
   Fmi::SpatialReference init("+init=epsg:3832");  // Mercator with lon_0=150
@@ -244,6 +304,7 @@ class tests : public tframe::tests
     TEST(getepsg_parallel_cold);
     TEST(fmi_datum);
     TEST(init_epsg);
+    TEST(definition_forms);
   }
 
 };  // class tests

@@ -4,7 +4,7 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.23
+Version: 26.12.25
 Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
@@ -138,6 +138,10 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Fri Dec 25 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.25-1.fmi
+- Spatial references are created from definitions only, not from files or URLs
+- Fixed OGC:CRS84 and other definitions whose authority is not EPSG
+
 * Wed Dec 23 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.23-1.fmi
 - lineclip and polyclip with a Box skip a polygon whose exterior is wholly beyond one side of the box after one pass over the exterior, without copying or analysing its rings: clipping the polygons of a map to a tile is about five times faster as polygons and up to twice as fast as lines. The results do not change
 
