@@ -4,7 +4,7 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.25
+Version: 26.12.26
 Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
@@ -138,7 +138,7 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
-* Fri Dec 25 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.25-1.fmi
+* Sat Dec 26 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.26-1.fmi
 - Spatial references are created from definitions only, not from files or URLs
 - Fixed OGC:CRS84 and other definitions whose authority is not EPSG
 
