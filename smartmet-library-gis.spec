@@ -5,7 +5,7 @@
 Summary: gis library
 Name: %{SPECNAME}
 Version: 26.12.26
-Release: 1%{?dist}.fmi
+Release: 2%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -138,7 +138,10 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
-* Sat Dec 26 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.26-1.fmi
+* Sat Dec 26 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.26-2.fmi
+- UTM projections are clipped to the hemisphere about the central meridian of the zone, polygons on the far side of the globe projected to garbage
+- The interrupts of the target projection are built once per CoordinateTransformation instead of once per geometry
+- Features inside the clip area of the projection are not overlaid with it, which is faster and keeps invalid polygons
 - Spatial references are created from definitions only, not from files or URLs
 - Fixed OGC:CRS84 and other definitions whose authority is not EPSG
 

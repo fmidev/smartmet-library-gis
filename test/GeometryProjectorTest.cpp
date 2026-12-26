@@ -2104,14 +2104,6 @@ TEST(GeometryProjectorTests, Interrupt_TpeqdAntimeridianMidpoint)
       << "tpeqd normal: clip circle centre not near 0°";
 }
 
-// Verify that the laea interrupt now correctly handles all projection aspects
-// by cutting a small disc around the antipodal singularity point instead of
-// using the old ±178° rectangular clip (which only worked for lat_0=90°).
-//
-// For each aspect we check:
-//   1. cutGeometry is set (antipodal disc cut); shapeClips is empty (no old rect).
-//   2. The cut disc is a small region: its bounding box spans < 5° in both axes.
-//   3. The cut disc is centred near the antipodal point (lon_0+180°, −lat_0).
 // UTM is a transverse Mercator projection about the central meridian of its zone, so it needs
 // the same hemisphere clip as tmerc. Without it, polygons on the far side of the globe project to
 // garbage, which clipped to a map of Finland in EPSG:3067 became rectangles covering the map.
@@ -2165,6 +2157,98 @@ TEST(GeometryProjectorTests, Interrupt_UtmCutsPolygonsOnTheFarSide)
   EXPECT_TRUE(!out || out->IsEmpty()) << "Eastern Australia in EPSG:3067 should be cut away";
 }
 
+// The overlay with the clip area is skipped for the features well inside it. GEOS cannot overlay
+// invalid polygons, so they used to be lost even when there was nothing to clip.
+TEST(GeometryProjectorTests, Interrupt_ClipSkipsFeaturesInsideTheArea)
+{
+  static GdalInitGuard guard;
+
+  Fmi::SpatialReference wgs84(4326);
+  for (const char* srs : {"EPSG:3067", "+proj=tmerc +lon_0=27 +lat_0=0 +datum=WGS84 +units=m"})
+  {
+    Fmi::SpatialReference target(srs);
+    Fmi::CoordinateTransformation ct(wgs84, target);
+
+    // A self-intersecting polygon in Finland
+    OGRLinearRing bowtie;
+    for (const auto& p : std::vector<std::pair<double, double>>{
+             {24, 61}, {26, 62}, {26, 61}, {24, 62}, {24, 61}})
+      bowtie.addPoint(p.first, p.second);
+    OGRPolygon invalid;
+    invalid.addRing(&bowtie);
+    std::unique_ptr<OGRGeometry> out(ct.transformGeometry(invalid, 0.0));
+    ASSERT_TRUE(out && !out->IsEmpty()) << srs << ": invalid polygon was lost";
+
+    // A line keeps all of its points
+    OGRLineString line;
+    line.addPoint(20, 60);
+    line.addPoint(25, 60);
+    line.addPoint(30, 65);
+    out.reset(ct.transformGeometry(line, 0.0));
+    ASSERT_TRUE(out && !out->IsEmpty()) << srs;
+    ASSERT_EQ(wkbLineString, wkbFlatten(out->getGeometryType())) << srs;
+    EXPECT_EQ(3, out->toLineString()->getNumPoints()) << srs;
+  }
+}
+
+// Features which cross the edge of the clip area are still clipped, also when all of their
+// corners are inside it or when they surround the whole area
+TEST(GeometryProjectorTests, Interrupt_ClipAppliesOverTheEdge)
+{
+  static GdalInitGuard guard;
+
+  Fmi::SpatialReference wgs84(4326);
+  Fmi::SpatialReference tm35fin("EPSG:3067");
+  Fmi::CoordinateTransformation ct(wgs84, tm35fin);
+
+  // The valid area is within 90 degrees of 27E: from 63W to 117E on the equator
+  const auto max_x = [&](double x1, double x2)
+  {
+    OGRLineString line;
+    line.addPoint(x1, 10);
+    line.addPoint(x2, 10);
+    std::unique_ptr<OGRGeometry> out(ct.transformGeometry(line, 100.0));
+    if (!out || out->IsEmpty())
+      return std::numeric_limits<double>::quiet_NaN();
+    OGREnvelope env;
+    out->getEnvelope(&env);
+    return env.MaxX;
+  };
+
+  OGRPoint inside(116, 10);
+  ASSERT_EQ(OGRERR_NONE, inside.transform(ct.get()));
+  // The line to 150E is cut a bit after 116E, where the projection still is increasing
+  EXPECT_GT(max_x(100, 150), inside.getX());
+  EXPECT_TRUE(std::isnan(max_x(130, 150))) << "a line on the far side should be cut away";
+
+  // The whole globe
+  OGRLinearRing ring;
+  for (const auto& p : std::vector<std::pair<double, double>>{
+           {-180, -90}, {-180, 90}, {180, 90}, {180, -90}, {-180, -90}})
+    ring.addPoint(p.first, p.second);
+  OGRPolygon globe;
+  globe.addRing(&ring);
+  const auto intr = Fmi::interruptGeometry(tm35fin);
+  std::unique_ptr<OGRGeometry> clipped(globe.Intersection(intr.andGeometry.get()));
+  std::unique_ptr<OGRGeometry> expected(ct.transformGeometry(*clipped, 0.0));
+  std::unique_ptr<OGRGeometry> out(ct.transformGeometry(globe, 0.0));
+  ASSERT_TRUE(out && expected);
+  OGREnvelope env1;
+  OGREnvelope env2;
+  out->getEnvelope(&env1);
+  expected->getEnvelope(&env2);
+  EXPECT_NEAR(env1.MinX, env2.MinX, 1);
+  EXPECT_NEAR(env1.MaxX, env2.MaxX, 1);
+}
+
+// Verify that the laea interrupt now correctly handles all projection aspects
+// by cutting a small disc around the antipodal singularity point instead of
+// using the old ±178° rectangular clip (which only worked for lat_0=90°).
+//
+// For each aspect we check:
+//   1. cutGeometry is set (antipodal disc cut); shapeClips is empty (no old rect).
+//   2. The cut disc is a small region: its bounding box spans < 5° in both axes.
+//   3. The cut disc is centred near the antipodal point (lon_0+180°, −lat_0).
 TEST(GeometryProjectorTests, Interrupt_LaeaAntipodeCut)
 {
   static GdalInitGuard guard;

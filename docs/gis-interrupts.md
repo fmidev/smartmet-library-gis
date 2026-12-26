@@ -155,6 +155,9 @@ Mercator projection about the central meridian of the zone, `6 × zone − 183`�
 (`+proj=utm +zone=35`) is clipped around 27°E. Without the clip, polygons on the far side of the
 globe project to garbage, which a map of Finland would show as land covering the whole map.
 
+`transformGeometry` overlays only the features whose envelope is not inside the clip area. That
+keeps regional maps fast, and invalid polygons, which GEOS cannot overlay, are not lost.
+
 ---
 
 ## Antimeridian Wrapping

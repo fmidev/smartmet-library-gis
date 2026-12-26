@@ -8,6 +8,7 @@
 #include "SpatialReference.h"
 #include <macgyver/Exception.h>
 #include <macgyver/Hash.h>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <list>
@@ -112,6 +113,68 @@ bool is_lost(const GeometryPtr& g)
   return (!g || g->IsEmpty());
 }
 
+// True if the point is inside the ring, by counting the edges crossed by a ray to the east
+bool inside_ring(const OGRLinearRing& ring, double x, double y)
+{
+  bool inside = false;
+  const int n = ring.getNumPoints();
+  for (int i = 0, j = n - 1; i < n; j = i++)
+  {
+    const double x1 = ring.getX(i);
+    const double y1 = ring.getY(i);
+    const double x2 = ring.getX(j);
+    const double y2 = ring.getY(j);
+    if ((y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
+      inside = !inside;
+  }
+  return inside;
+}
+
+// True if the envelope of an edge of the ring touches the box
+bool edges_touch(const OGRLinearRing& ring, const OGREnvelope& box)
+{
+  const int n = ring.getNumPoints();
+  for (int i = 1; i < n; i++)
+  {
+    const auto x = std::minmax({ring.getX(i - 1), ring.getX(i)});
+    const auto y = std::minmax({ring.getY(i - 1), ring.getY(i)});
+    if (x.first <= box.MaxX && x.second >= box.MinX && y.first <= box.MaxY && y.second >= box.MinY)
+      return true;
+  }
+  return false;
+}
+
+// True if the box is certainly inside the area. False may also mean that it is not known: the
+// edges are compared by their envelopes only. The edges of the clip circles are short, so that
+// is exact enough for finding the features which need no clipping.
+bool surely_inside(const OGRGeometry& area, const OGREnvelope& box)
+{
+  const auto type = wkbFlatten(area.getGeometryType());
+  if (type == wkbPolygon)
+  {
+    const auto* poly = area.toPolygon();
+    const auto* exterior = poly->getExteriorRing();
+    if (exterior == nullptr || edges_touch(*exterior, box) ||
+        !inside_ring(*exterior, box.MinX, box.MinY))
+      return false;
+    for (int i = 0; i < poly->getNumInteriorRings(); i++)
+    {
+      const auto* hole = poly->getInteriorRing(i);
+      if (edges_touch(*hole, box) || inside_ring(*hole, box.MinX, box.MinY))
+        return false;
+    }
+    return true;
+  }
+  if (type == wkbMultiPolygon || type == wkbGeometryCollection)
+  {
+    const auto* parts = area.toGeometryCollection();
+    for (int i = 0; i < parts->getNumGeometries(); i++)
+      if (surely_inside(*parts->getGeometryRef(i), box))
+        return true;
+  }
+  return false;
+}
+
 // Cut and clip the geometry with the interrupts of the target projection. Returns nullptr
 // if nothing remains.
 GeometryPtr apply_interrupt(GeometryPtr g,
@@ -157,7 +220,12 @@ GeometryPtr apply_interrupt(GeometryPtr g,
 
   if (interrupt.andGeometry)
   {
-    g = make_geometry_ptr(g->Intersection(interrupt.andGeometry.get()));
+    // Most features of a regional map are well inside the clip area. The overlay would cost
+    // more than projecting them, and GEOS would lose the invalid ones.
+    OGREnvelope env;
+    g->getEnvelope(&env);
+    if (!surely_inside(*interrupt.andGeometry, env))
+      g = make_geometry_ptr(g->Intersection(interrupt.andGeometry.get()));
     if (is_lost(g))
       return nullptr;
   }
