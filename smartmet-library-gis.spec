@@ -4,8 +4,8 @@
 %define SPECNAME smartmet-library-%{DIRNAME}
 Summary: gis library
 Name: %{SPECNAME}
-Version: 26.12.26
-Release: 2%{?dist}.fmi
+Version: 27.1.2
+Release: 1%{?dist}.fmi
 License: MIT
 Group: Development/Libraries
 URL: https://github.com/fmidev/smartmet-library-gis
@@ -48,7 +48,6 @@ BuildRequires: smartmet-library-regression
 BuildRequires: smartmet-test-data
 %endif
 BuildRequires: sqlite-devel
-BuildRequires: sqlite3pp-devel
 BuildRequires: libcurl-devel
 Obsoletes: libsmartmet-gis < 16.12.20
 Obsoletes: libsmartmet-gis-debuginfo < 16.12.20
@@ -138,6 +137,9 @@ FMI GIS library static library
 %{_libdir}/libsmartmet-%{DIRNAME}.a
 
 %changelog
+* Sat Jan  2 2027 Mika Heiskanen <mika.heiskanen@fmi.fi> - 27.1.2-1.fmi
+- Replaced the sqlite3pp library with direct SQLite calls when reading the PROJ database
+
 * Sat Dec 26 2026 Mika Heiskanen <mika.heiskanen@fmi.fi> - 26.12.26-2.fmi
 - UTM projections are clipped to the hemisphere about the central meridian of the zone, polygons on the far side of the globe projected to garbage
 - The interrupts of the target projection are built once per CoordinateTransformation instead of once per geometry

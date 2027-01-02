@@ -8,7 +8,6 @@
 #include <macgyver/Exception.h>
 #include <macgyver/StringConversion.h>
 #include <proj/io.hpp>
-#include <sqlite3pp/sqlite3ppext.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -25,6 +24,36 @@ namespace
 const int default_cache_size = 1000;
 using EPSGCache = Cache::Cache<int, EPSG>;
 EPSGCache g_epsg_cache(default_cache_size);
+
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+Statement prepare(sqlite3* db, const std::string& sql)
+{
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+    throw Fmi::Exception(BCP, "Failed to prepare a query to the PROJ database")
+        .addParameter("Error", sqlite3_errmsg(db));
+  return {stmt, &sqlite3_finalize};
+}
+
+// Advance to the next row, returns false when there are no more rows
+bool next_row(sqlite3* db, const Statement& stmt)
+{
+  const int rc = sqlite3_step(stmt.get());
+  if (rc == SQLITE_ROW)
+    return true;
+  if (rc == SQLITE_DONE)
+    return false;
+  throw Fmi::Exception(BCP, "Failed to query the PROJ database")
+      .addParameter("Error", sqlite3_errmsg(db));
+}
+
+// NULL is returned as an empty string
+std::string column_text(const Statement& stmt, int column)
+{
+  const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), column));
+  return (text != nullptr ? text : "");
+}
 
 // Calculating the area in degrees is not really accurate, but this is good enough for SmartMet
 double area(const BBox& bbox)
@@ -106,8 +135,7 @@ std::optional<EPSG> getInfo(int code)
     return obj;
 
   auto db_context = NS_PROJ::io::DatabaseContext::create().as_nullable();
-  auto* sqlite_handle = reinterpret_cast<sqlite3*>(db_context->getSqliteHandle());
-  auto projdb = sqlite3pp::ext::borrow(sqlite_handle);
+  auto* projdb = reinterpret_cast<sqlite3*>(db_context->getSqliteHandle());
 
   // At least these tables have commonly needed extent information
   const std::vector<std::string> tables = {"projected_crs", "geodetic_crs"};
@@ -134,20 +162,20 @@ std::optional<EPSG> getInfo(int code)
 
     bool geodetic = (object_table_name == "geodetic_crs");
 
-    sqlite3pp::query qry(projdb, sql.c_str());
+    const auto stmt = prepare(projdb, sql);
 
     // Look for the largest valid area
-    for (const auto row : qry)
+    while (next_row(projdb, stmt))
     {
       EPSG epsg;
-      epsg.number = Fmi::stoi(row.get<std::string>(0));
-      epsg.bbox.west = row.get<double>(1);
-      epsg.bbox.east = row.get<double>(2);
-      epsg.bbox.south = row.get<double>(3);
-      epsg.bbox.north = row.get<double>(4);
-      epsg.name = row.get<std::string>(5);
-      epsg.scope = row.get<std::string>(6);
-      epsg.deprecated = row.get<bool>(7);
+      epsg.number = Fmi::stoi(column_text(stmt, 0));
+      epsg.bbox.west = sqlite3_column_double(stmt.get(), 1);
+      epsg.bbox.east = sqlite3_column_double(stmt.get(), 2);
+      epsg.bbox.south = sqlite3_column_double(stmt.get(), 3);
+      epsg.bbox.north = sqlite3_column_double(stmt.get(), 4);
+      epsg.name = column_text(stmt, 5);
+      epsg.scope = column_text(stmt, 6);
+      epsg.deprecated = (sqlite3_column_int(stmt.get(), 7) != 0);
       epsg.geodetic = geodetic;
 
       // If longitude_east < longitude_west, add 360.0 to logitude_east
